@@ -887,6 +887,12 @@ def _model_card_page_content() -> str:
         <p class="card-fineprint" id="card-metrics-note"></p>
       </section>
 
+      <section class="card-section" aria-label="Calibration">
+        <h3>Calibration</h3>
+        <p class="card-fineprint" id="card-calibration-note"></p>
+        <div id="card-calibration" class="card-calibration"></div>
+      </section>
+
       <section class="card-section card-use" aria-label="Intended use">
         <h3>Intended use</h3>
         <div class="card-use-grid">

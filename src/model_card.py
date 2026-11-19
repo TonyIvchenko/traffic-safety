@@ -120,6 +120,62 @@ def _performance(metrics: object, report: object) -> dict:
     return out
 
 
+def _round4(value: object) -> float | None:
+    number = _finite(value)
+    return round(number, 4) if number is not None else None
+
+
+def _int_or_none(value: object) -> int | None:
+    number = _finite(value)
+    return int(number) if number is not None else None
+
+
+def _reliability_curve(bins: object) -> list:
+    """Observed-vs-predicted points for the populated reliability bins."""
+    curve = []
+    for item in _clean_list(bins):
+        if not isinstance(item, dict):
+            continue
+        count = _int_or_none(item.get("count"))
+        predicted = _finite(item.get("mean_predicted"))
+        observed = _finite(item.get("mean_observed"))
+        if not count or count <= 0 or predicted is None or observed is None:
+            continue
+        curve.append(
+            {"predicted": round(predicted, 4), "observed": round(observed, 4), "count": count}
+        )
+    return curve
+
+
+def _calibration(report: dict) -> dict:
+    """Reliability / calibration view pulled from the backtest report.
+
+    Degrades to ``available: False`` with an empty curve when no report (or a
+    stale/malformed one) is present, so the card still renders.
+    """
+    metrics = report.get("metrics")
+    metrics = metrics if isinstance(metrics, dict) else {}
+    span = _year_span(report.get("eval_years")) or {}
+    out = {
+        "available": bool(report.get("available")),
+        "evaluation_ece": _round4(metrics.get("ece")),
+        "evaluation_brier": _round4(metrics.get("brier_score")),
+        "sample_count": _int_or_none(metrics.get("count")),
+        "eval_years": list(span.get("years", [])),
+        "reliability_curve": _reliability_curve(metrics.get("reliability_bins")),
+    }
+    recal = report.get("calibration")
+    if isinstance(recal, dict):
+        out["recalibration"] = {
+            "method": _clean_str(recal.get("method")),
+            "ece_before": _round4(recal.get("ece_before")),
+            "ece_after": _round4(recal.get("ece_after")),
+            "brier_before": _round4(recal.get("brier_before")),
+            "brier_after": _round4(recal.get("brier_after")),
+        }
+    return out
+
+
 def build_model_card(
     *,
     service_name: str = "Road Risk Monitor",
@@ -224,6 +280,7 @@ def build_model_card(
             "calibration_report_available": report_available,
             "calibration_report_endpoint": "/v1/model/report",
             "decision_thresholds": thresholds,
+            "calibration": _calibration(report),
         },
         "ethical_considerations": list(ETHICAL_CONSIDERATIONS),
         "caveats_and_recommendations": [

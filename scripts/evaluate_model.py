@@ -95,19 +95,44 @@ def main() -> None:
     metrics["roc_auc"] = float(roc_auc_score(y_eval, y_prob))
     metrics["average_precision"] = float(average_precision_score(y_eval, y_prob))
 
+    # Recalibration: fit a probability calibrator on one half of the holdout and
+    # measure the before/after reliability on the other half, so the reported
+    # improvement is not evaluated on the data the calibrator was fit to.
+    y_true_arr = np.asarray(y_eval, dtype=float)
+    y_prob_arr = np.asarray(y_prob, dtype=float)
+    shuffle = np.random.default_rng(args.seed + 1).permutation(y_true_arr.size)
+    cut = y_true_arr.size // 2
+    fit_idx, test_idx = shuffle[:cut], shuffle[cut:]
+    calibrator = calibration.fit_calibrator(
+        y_true_arr[fit_idx], y_prob_arr[fit_idx], method="auto", n_bins=args.bins
+    )
+    recalibration = calibration.recalibration_summary(
+        y_true_arr[test_idx], y_prob_arr[test_idx], calibrator, n_bins=args.bins
+    )
+    recalibration.pop("reliability_bins", None)  # curve already in metrics
+    recalibration["calibrator"] = calibrator
+    recalibration["measured_on"] = "holdout_split"
+
     report = {
+        "available": True,
         "model_version": str(bundle.get("model_version", "missing")),
         "eval_years": list(args.eval_years),
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "metrics": metrics,
+        "calibration": recalibration,
         "by_risk_band": stratify_by_risk_band(
-            np.asarray(y_eval), np.asarray(y_prob), bundle.get("risk_quantiles")
+            y_true_arr, y_prob_arr, bundle.get("risk_quantiles")
         ),
     }
     MODEL_EVAL_REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(
         f"roc_auc={metrics['roc_auc']:.4f} ap={metrics['average_precision']:.4f} "
         f"brier={metrics['brier_score']:.4f} ece={metrics['ece']:.4f}"
+    )
+    print(
+        f"recalibration[{recalibration['method']}] "
+        f"ece {recalibration['ece_before']:.4f}->{recalibration['ece_after']:.4f} "
+        f"brier {recalibration['brier_before']:.4f}->{recalibration['brier_after']:.4f}"
     )
     print(f"wrote {MODEL_EVAL_REPORT_PATH}")
 

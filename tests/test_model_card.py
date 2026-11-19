@@ -110,6 +110,55 @@ def test_card_pulls_metrics_from_report_when_bundle_lacks_them():
     assert card["quantitative_analyses"]["calibration_report_available"] is True
 
 
+def test_card_calibration_block_from_report():
+    report = {
+        "available": True,
+        "eval_years": [2024],
+        "metrics": {
+            "count": 1000,
+            "ece": 0.0321,
+            "brier_score": 0.0455,
+            "reliability_bins": [
+                {"bin_lower": 0.0, "bin_upper": 0.1, "count": 500,
+                 "mean_predicted": 0.05, "mean_observed": 0.04},
+                {"bin_lower": 0.1, "bin_upper": 0.2, "count": 0,
+                 "mean_predicted": None, "mean_observed": None},
+                {"bin_lower": 0.9, "bin_upper": 1.0, "count": 200,
+                 "mean_predicted": 0.95, "mean_observed": 0.92},
+            ],
+        },
+        "calibration": {
+            "method": "isotonic",
+            "ece_before": 0.0321,
+            "ece_after": 0.0101,
+            "brier_before": 0.0455,
+            "brier_after": 0.0441,
+        },
+    }
+    qa = _card(report=report)["quantitative_analyses"]
+    assert qa["calibration_report_available"] is True
+    calib = qa["calibration"]
+    assert calib["available"] is True
+    assert calib["evaluation_ece"] == 0.0321
+    assert calib["evaluation_brier"] == 0.0455
+    assert calib["sample_count"] == 1000
+    assert calib["eval_years"] == [2024]
+    # Only populated bins (count > 0, finite means) become curve points.
+    assert len(calib["reliability_curve"]) == 2
+    assert calib["reliability_curve"][0] == {"predicted": 0.05, "observed": 0.04, "count": 500}
+    assert calib["recalibration"]["method"] == "isotonic"
+    assert calib["recalibration"]["ece_after"] == 0.0101
+
+
+def test_card_calibration_absent_when_no_report():
+    # The default _card() report is {"available": False}.
+    calib = _card()["quantitative_analyses"]["calibration"]
+    assert calib["available"] is False
+    assert calib["reliability_curve"] == []
+    assert calib["evaluation_ece"] is None
+    assert "recalibration" not in calib
+
+
 def test_card_degrades_when_everything_missing():
     card = model_card.build_model_card(model_version="missing", model_ready=False)
     assert card["model_details"]["ready"] is False

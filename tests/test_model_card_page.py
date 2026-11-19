@@ -27,6 +27,8 @@ def test_model_card_page_renders_shell_and_assets():
     assert 'id="card-shell"' in body
     assert 'id="card-details"' in body
     assert 'id="card-metrics"' in body
+    assert 'id="card-calibration"' in body
+    assert 'id="card-calibration-note"' in body
     assert 'id="card-ethics"' in body
     assert 'id="card-caveats"' in body
     # The page pulls in its own stylesheet and controller.
@@ -52,7 +54,9 @@ def test_model_card_static_assets_are_served():
     assert css.status_code == 200
     assert "text/css" in css.headers["content-type"]
     assert ".card-shell" in css.text
+    assert ".card-rel" in css.text  # reliability-diagram styles
 
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     assert "model/card" in js.text  # the page consumes the model-card API
+    assert "reliability_curve" in js.text  # it renders the calibration curve

@@ -177,6 +177,61 @@
   line-height: 1.5;
 }
 
+/* Calibration */
+.card-calibration {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+  align-items: flex-start;
+}
+.card-rel {
+  flex: 0 0 auto;
+}
+.card-rel svg {
+  display: block;
+  width: min(300px, 82vw);
+  height: auto;
+}
+.card-rel-grid {
+  stroke: var(--cdx-border);
+  stroke-width: 1;
+}
+.card-rel-diag {
+  stroke: var(--cdx-muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.card-rel-line {
+  fill: none;
+  stroke: var(--cdx-accent);
+  stroke-width: 2;
+}
+.card-rel-pt {
+  fill: var(--cdx-accent);
+  fill-opacity: 0.85;
+}
+.card-rel-axis {
+  fill: var(--cdx-muted);
+  font-size: 11px;
+}
+.card-cal-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-content: flex-start;
+  flex: 1 1 220px;
+}
+.card-cal-recal {
+  flex: 1 1 100%;
+  margin: 2px 0 0;
+  color: var(--cdx-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.card-cal-recal strong {
+  color: var(--cdx-text);
+}
+
 /* Intended use */
 .card-use-grid {
   display: grid;

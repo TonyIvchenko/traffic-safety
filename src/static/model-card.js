@@ -44,6 +44,116 @@
   const listItems = (values) =>
     (Array.isArray(values) ? values : []).map((v) => `<li>${esc(v)}</li>`).join("");
 
+  // Inline SVG reliability diagram over the unit square. Points on the dashed
+  // diagonal are perfectly calibrated (observed frequency == predicted prob).
+  const svgReliability = (curve) => {
+    const W = 300;
+    const M = 36; // left / bottom margin for axes
+    const R = 14; // top / right padding
+    const plot = W - M - R;
+    const fx = (p) => M + p * plot;
+    const fy = (p) => W - M - p * plot;
+    const axes =
+      `<line class="card-rel-grid" x1="${fx(0)}" y1="${fy(0)}" x2="${fx(1)}" y2="${fy(0)}"></line>` +
+      `<line class="card-rel-grid" x1="${fx(0)}" y1="${fy(0)}" x2="${fx(0)}" y2="${fy(1)}"></line>`;
+    const diag = `<line class="card-rel-diag" x1="${fx(0)}" y1="${fy(0)}" x2="${fx(1)}" y2="${fy(1)}"></line>`;
+    const ticks = [0, 0.5, 1]
+      .map(
+        (t) =>
+          `<text class="card-rel-axis" x="${fx(t)}" y="${fy(0) + 16}" text-anchor="middle">${t}</text>` +
+          `<text class="card-rel-axis" x="${fx(0) - 8}" y="${fy(t) + 4}" text-anchor="end">${t}</text>`
+      )
+      .join("");
+    const maxCount = curve.reduce((m, p) => Math.max(m, p.count || 0), 0) || 1;
+    const line =
+      curve.length > 1
+        ? `<polyline class="card-rel-line" points="${curve
+            .map((p) => `${fx(p.predicted).toFixed(1)},${fy(p.observed).toFixed(1)}`)
+            .join(" ")}"></polyline>`
+        : "";
+    const pts = curve
+      .map((p) => {
+        const r = 2.5 + 4 * Math.sqrt((p.count || 0) / maxCount);
+        return `<circle class="card-rel-pt" cx="${fx(p.predicted).toFixed(1)}" cy="${fy(
+          p.observed
+        ).toFixed(1)}" r="${r.toFixed(1)}"></circle>`;
+      })
+      .join("");
+    const labels =
+      `<text class="card-rel-axis" x="${fx(0.5)}" y="${W - 4}" text-anchor="middle">Predicted probability</text>` +
+      `<text class="card-rel-axis" transform="rotate(-90)" x="${-fy(0.5)}" y="12" text-anchor="middle">Observed frequency</text>`;
+    return (
+      `<svg viewBox="0 0 ${W} ${W}" role="img" aria-label="Reliability diagram: observed frequency versus predicted probability">` +
+      axes +
+      diag +
+      ticks +
+      line +
+      pts +
+      labels +
+      "</svg>"
+    );
+  };
+
+  const renderCalibration = (calib, fill, setText) => {
+    calib = calib || {};
+    const curve = Array.isArray(calib.reliability_curve) ? calib.reliability_curve : [];
+    const hasCurve = Boolean(calib.available) && curve.length > 0;
+
+    if (hasCurve) {
+      const years =
+        Array.isArray(calib.eval_years) && calib.eval_years.length
+          ? ` on held-out ${calib.eval_years.join(", ")}`
+          : "";
+      const n = num(calib.sample_count);
+      setText(
+        "#card-calibration-note",
+        `Reliability of the model's probabilities${years}` +
+          `${n !== null ? `, ${fmtInt(n)} scored cell-hours` : ""}. ` +
+          "Points on the dashed line are perfectly calibrated."
+      );
+    } else {
+      setText(
+        "#card-calibration-note",
+        "A calibration backtest is published once scripts/evaluate_model.py has been run " +
+          "on this instance; otherwise the service reports validation metrics only."
+      );
+      fill("#card-calibration", "");
+      return;
+    }
+
+    const statCards = [
+      ["Expected calibration error", calib.evaluation_ece],
+      ["Brier score", calib.evaluation_brier],
+    ]
+      .filter(([, v]) => num(v) !== null)
+      .map(
+        ([label, v]) =>
+          `<div class="card-metric"><div class="card-metric-label">${esc(label)}</div>` +
+          `<div class="card-metric-value">${fmtNum(v)}</div></div>`
+      )
+      .join("");
+
+    const recal = calib.recalibration || {};
+    let recalLine = "";
+    if (recal.method && recal.method !== "identity" && num(recal.ece_after) !== null) {
+      recalLine =
+        `<p class="card-cal-recal">A <strong>${esc(recal.method)}</strong> recalibration ` +
+        "(fit and measured on separate holdout splits) moves ECE " +
+        `${fmtNum(recal.ece_before)} &rarr; ${fmtNum(recal.ece_after)} and Brier ` +
+        `${fmtNum(recal.brier_before)} &rarr; ${fmtNum(recal.brier_after)}.</p>`;
+    } else if (recal.method === "identity") {
+      recalLine =
+        '<p class="card-cal-recal">Post-hoc recalibration was evaluated; the raw ' +
+        "probabilities scored best, so none is applied.</p>";
+    }
+
+    fill(
+      "#card-calibration",
+      `<div class="card-rel">${svgReliability(curve)}</div>` +
+        `<div class="card-cal-stats">${statCards}${recalLine}</div>`
+    );
+  };
+
   const bootstrap = async () => {
     const root = document.getElementById("card-shell");
     if (!root || root.dataset.ready === "1") return;
@@ -222,6 +332,9 @@
       sourcesHtml += `<li><strong>Live inference:</strong></li>` + liveSources.map(renderSource).join("");
     }
     fill("#card-sources", sourcesHtml);
+
+    // Calibration (reliability diagram + ECE/Brier + recalibration result).
+    renderCalibration(qa.calibration, fill, setText);
 
     // Ethics + caveats.
     fill("#card-ethics", listItems(card.ethical_considerations));
