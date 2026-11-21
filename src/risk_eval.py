@@ -108,6 +108,7 @@ def score_route(
                 "risk_level": cached["risk_level"],
                 "cell_id": cell_id,
                 "hazards": cached.get("hazards"),
+                "local_hour": cached.get("local_hour"),
             }
         )
 

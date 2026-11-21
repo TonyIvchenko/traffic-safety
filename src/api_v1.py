@@ -158,6 +158,8 @@ class RouteStep(BaseModel):
     cell_id: str
     hazards: dict | None = None
     sun_glare: dict | None = None
+    local_hour: int | None = None
+    context: dict | None = None
 
 
 class RouteRisk(BaseModel):
@@ -174,6 +176,7 @@ class RouteRisk(BaseModel):
     steps: list[RouteStep]
     live_provider: str | None = None
     glare_segments: int | None = None
+    context: dict | None = None
 
 
 class RouteCandidate(BaseModel):
@@ -831,6 +834,26 @@ def _hotspots_geojson(result: dict) -> dict:
 
 def _route_geojson(result: dict) -> dict:
     steps = result["steps"]
+    properties = {
+        "mode": result["mode"],
+        "model_version": result["model_version"],
+        "distance_km": result["distance_km"],
+        "route_risk_score_mean": result["route_risk_score_mean"],
+        "route_risk_score_max": result["route_risk_score_max"],
+        "route_risk_level": result["route_risk_level"],
+        "high_risk_fraction": result["high_risk_fraction"],
+        "risk_scores": [step["risk_score"] for step in steps],
+        "risk_levels": [step["risk_level"] for step in steps],
+        "distances_km": [step["distance_km"] for step in steps],
+    }
+    if result.get("context"):
+        properties["context"] = result["context"]
+        properties["adjusted_risk_scores"] = [
+            (step.get("context") or {}).get("adjusted_risk_score") for step in steps
+        ]
+        properties["adjusted_risk_levels"] = [
+            (step.get("context") or {}).get("adjusted_risk_level") for step in steps
+        ]
     return {
         "type": "FeatureCollection",
         "features": [
@@ -840,18 +863,7 @@ def _route_geojson(result: dict) -> dict:
                     "type": "LineString",
                     "coordinates": [[step["lon"], step["lat"]] for step in steps],
                 },
-                "properties": {
-                    "mode": result["mode"],
-                    "model_version": result["model_version"],
-                    "distance_km": result["distance_km"],
-                    "route_risk_score_mean": result["route_risk_score_mean"],
-                    "route_risk_score_max": result["route_risk_score_max"],
-                    "route_risk_level": result["route_risk_level"],
-                    "high_risk_fraction": result["high_risk_fraction"],
-                    "risk_scores": [step["risk_score"] for step in steps],
-                    "risk_levels": [step["risk_level"] for step in steps],
-                    "distances_km": [step["distance_km"] for step in steps],
-                },
+                "properties": properties,
             }
         ],
     }
@@ -1581,17 +1593,19 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             return "high"
         return "extreme"
 
-    def _hazard_context(result: dict) -> dict:
-        """Screening adjustment of a point's base risk by current dynamic hazards.
+    def _hazard_context_for(
+        lat: float, lon: float, hour: int, base_score: float, when=None
+    ) -> dict:
+        """Screening adjustment of one point's base risk by current dynamic hazards.
 
         Multiplies the base model score by the current work-zone and typical
         traffic-speed hazard factors (each shown as a transparent factor), clamped
         to [0, 1]. The base model score is never mutated; this is an overlay.
+        ``when`` may be shared across a batch of points (e.g. a route) so every
+        sample is evaluated against the same instant.
         """
-        lat, lon = float(result["lat"]), float(result["lon"])
-        base_score = float(result.get("risk_score", 0.0))
-        hour = int(result.get("local_hour", 0))
-        when = work_zones.utc_now()
+        if when is None:
+            when = work_zones.utc_now()
 
         factors: list[dict] = []
         combined = 1.0
@@ -1641,6 +1655,74 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "coverage is uneven."
             ),
         }
+
+    def _hazard_context(result: dict) -> dict:
+        """Hazard overlay for a single ``/risk/point`` result."""
+        return _hazard_context_for(
+            float(result["lat"]),
+            float(result["lon"]),
+            int(result.get("local_hour") or 0),
+            float(result.get("risk_score", 0.0)),
+        )
+
+    def _apply_route_context(result: dict) -> dict:
+        """Attach the hazard overlay to every route sample and summarize it.
+
+        Each sampled point gets its own ``context`` (same shape as the point
+        overlay); the route gains a ``context`` block with the adjusted-score
+        aggregates so a caller can compare adjusted vs. base at a glance. The
+        base scores and aggregates are left untouched. All samples are evaluated
+        against one shared instant so the overlay is internally consistent.
+        """
+        when = work_zones.utc_now()
+        steps = result.get("steps") or []
+        adjusted_scores: list[float] = []
+        applied_count = 0
+        new_steps: list[dict] = []
+        for step in steps:
+            ctx = _hazard_context_for(
+                float(step["lat"]),
+                float(step["lon"]),
+                int(step.get("local_hour") or 0),
+                float(step.get("risk_score", 0.0)),
+                when=when,
+            )
+            adjusted_scores.append(ctx["adjusted_risk_score"])
+            applied_count += 1 if ctx["applied"] else 0
+            new_steps.append({**step, "context": ctx})
+
+        if adjusted_scores:
+            adjusted_mean = sum(adjusted_scores) / len(adjusted_scores)
+            adjusted_max = max(adjusted_scores)
+            high_risk = sum(
+                1 for score in adjusted_scores if _level_for_score(score) in risk_eval.HIGH_RISK_LEVELS
+            )
+            riskiest_index = max(range(len(adjusted_scores)), key=adjusted_scores.__getitem__)
+            adjusted_high_fraction = high_risk / len(adjusted_scores)
+            adjusted_level = _level_for_score(adjusted_max)
+        else:
+            adjusted_mean = adjusted_max = adjusted_high_fraction = 0.0
+            riskiest_index = 0
+            adjusted_level = result.get("route_risk_level")
+
+        route_context = {
+            "applied": applied_count > 0,
+            "evaluated_at_utc": when.isoformat(),
+            "samples_evaluated": len(steps),
+            "samples_with_hazards": applied_count,
+            "adjusted_route_risk_score_mean": round(adjusted_mean, 6),
+            "adjusted_route_risk_score_max": round(adjusted_max, 6),
+            "adjusted_route_risk_level": adjusted_level,
+            "adjusted_high_risk_fraction": round(adjusted_high_fraction, 4),
+            "adjusted_riskiest_index": riskiest_index,
+            "note": (
+                "Screening overlay: each sampled point's base model score "
+                "multiplied by current work-zone and typical traffic-speed "
+                "hazards. Factors are screening multipliers, not a recalibrated "
+                "model, and hazard-layer coverage is uneven."
+            ),
+        }
+        return {**result, "steps": new_steps, "context": route_context}
 
     @router.get(
         "/risk/point",
@@ -2742,6 +2824,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         response: Response,
         body: RouteRequest,
         output_format: str = Query("json", alias="format", description="'json' or 'geojson'"),
+        context: bool = Query(
+            False,
+            description="apply current work-zone & traffic-speed hazards as a screening adjustment per sampled point",
+        ),
     ):
         points = _extract_route_points(body)
         if body.mode.strip().lower() == "live":
@@ -2773,6 +2859,8 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
 
         result["model_version"] = deps.model_version
         result["glare_segments"] = _annotate_route_glare(result["steps"], body.glare_datetime)
+        if context:
+            result = _apply_route_context(result)
 
         cache_control = "no-store" if result["mode"] == "live" else "public, max-age=3600"
         if output_format.strip().lower() == "geojson":
