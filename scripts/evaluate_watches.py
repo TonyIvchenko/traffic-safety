@@ -22,6 +22,13 @@ scoring only the current hour it samples the forecast across the next N hours
 and fires on the earliest hour predicted to breach, so subscribers get lead time
 (``lead_time_hours``) rather than a same-hour alarm. The full sampled window is
 included in the alert as ``forecast``.
+
+A point watch with ``params.context`` set breaches on the work-zone and
+traffic-speed *hazard-adjusted* risk (the same screening overlay as
+``/v1/risk/point?context=true``) instead of the raw model score, so an alert can
+fire when a work zone or congestion pushes a location above its own normal. The
+adjustment (factors + combined multiplier) rides along in the alert's
+``context`` block, and the raw reading is preserved in ``detail``.
 """
 
 from __future__ import annotations
@@ -43,6 +50,7 @@ if str(SRC_DIR) not in sys.path:
 
 import advisory
 import advisory_messages
+import hazard_overlay
 import notify
 import region_index
 import regions
@@ -55,7 +63,9 @@ from predict import (
     predict_traffic_safety_live,
     weekly_risk_profile,
 )
+from traffic_speed import load_traffic_speed_store
 from watch_store import WatchStore, get_default_store, level_at_least
+from work_zones import load_work_zone_store
 
 # Map a watch's absolute threshold word to a relative advisory level index
 # (Low 1, Moderate 2, Elevated 3, High 4, Extreme 5).
@@ -64,6 +74,46 @@ _THRESHOLD_TO_RELATIVE_INDEX = {"low": 1, "moderate": 2, "elevated": 3, "high": 
 # A forecast-horizon watch is sampled at most this many times across its window
 # so one watch never costs more than a handful of live-model calls per sweep.
 MAX_HORIZON_SAMPLES = 9
+
+
+def _work_zone_store():
+    """Process-wide work-zone store (indirection kept patchable for tests)."""
+    return load_work_zone_store()
+
+
+def _traffic_speed_store():
+    """Process-wide traffic-speed store (indirection kept patchable for tests)."""
+    return load_traffic_speed_store()
+
+
+def _hazard_overlay_for(outcome: dict, when: datetime):
+    """Hazard screening overlay for a context watch, or None when inapplicable.
+
+    Multiplies the outcome's base risk by the current work-zone and traffic-speed
+    hazards at its reference point (the same overlay as
+    ``/v1/risk/point?context=true``) so a context watch breaches on live
+    conditions, not just the climatological model score. The adjusted-score
+    hour comes from the outcome's forecast frame; a broken hazard layer degrades
+    to None (no overlay) rather than failing the sweep.
+    """
+    ref = outcome.get("ref")
+    if not isinstance(ref, dict) or ref.get("lat") is None or ref.get("lon") is None:
+        return None
+    frame = outcome.get("frame_idx")
+    hour = (int(frame) % 24) if isinstance(frame, int) else when.hour
+    try:
+        return hazard_overlay.compute_overlay(
+            outcome.get("risk_score", 0.0),
+            float(ref["lat"]),
+            float(ref["lon"]),
+            hour,
+            work_zone_store=_work_zone_store(),
+            traffic_speed_store=_traffic_speed_store(),
+            when=when,
+            level_fn=_risk_level,
+        )
+    except Exception:  # noqa: BLE001 - a broken hazard layer must not stop the sweep
+        return None
 
 
 def _forecast_hours(params: dict, override: int | None) -> int:
@@ -292,6 +342,7 @@ def _assess_watch(watch: dict, now: datetime) -> dict:
     params = watch["params"]
     evaluator = EVALUATORS[watch["kind"]]
     horizon = int(params.get("horizon_hours", 0) or 0)
+    context_on = bool(params.get("context"))
     # None => evaluator honors the watch's own forecast_hours (single-shot, back-compat).
     offsets = _horizon_offsets(horizon) if horizon > 0 else [None]
 
@@ -299,9 +350,22 @@ def _assess_watch(watch: dict, now: datetime) -> dict:
     forecast = []
     for offset in offsets:
         outcome = evaluator(params, forecast_hours_override=offset)
-        level, breached, relative = _decide(outcome, watch, now.month)
+        context = None
+        decision = outcome
+        if context_on:
+            # Score the work-zone/traffic-speed overlay at this sample's instant,
+            # then decide the breach on the hazard-adjusted risk. The base outcome
+            # is kept intact for the payload; context carries the adjustment.
+            context = _hazard_overlay_for(outcome, now + timedelta(hours=int(offset or 0)))
+            if context is not None and context["applied"]:
+                decision = {
+                    **outcome,
+                    "risk_score": context["adjusted_risk_score"],
+                    "risk_level": context["adjusted_risk_level"],
+                }
+        level, breached, relative = _decide(decision, watch, now.month)
         samples.append({"offset": offset, "level": level, "breached": breached,
-                        "relative": relative, "outcome": outcome})
+                        "relative": relative, "outcome": outcome, "context": context})
         if horizon > 0:
             forecast.append({
                 "hour": int(offset),
@@ -324,6 +388,7 @@ def _assess_watch(watch: dict, now: datetime) -> dict:
         "breached": bool(breaching),
         "relative": chosen["relative"],
         "outcome": chosen["outcome"],
+        "context": chosen["context"],
         "lead_time_hours": lead_time,
         "horizon_hours": horizon,
         "forecast": forecast or None,
@@ -372,6 +437,11 @@ def _alert_payload(watch: dict, now: datetime, assessment: dict) -> dict:
     level = assessment["level"]
     outcome = assessment["outcome"]
     detail = outcome.get("detail") or {}
+    context = assessment.get("context")
+    context_applied = bool(context and context.get("applied"))
+    # When a context watch's hazards fire, the breach is on the adjusted risk, so
+    # the alert speaks in adjusted terms; the base reading stays in context/detail.
+    risk_score = context["adjusted_risk_score"] if context_applied else outcome["risk_score"]
     advisory_block = assessment["relative"] if isinstance(assessment["relative"], dict) else None
     basis = advisory_block.get("basis", "absolute") if advisory_block else "absolute"
     ref = outcome.get("ref") or {}
@@ -391,10 +461,11 @@ def _alert_payload(watch: dict, now: datetime, assessment: dict) -> dict:
         "watch_id": watch["id"],
         "kind": watch["kind"],
         "evaluated_at_utc": now.isoformat(),
-        "risk_score": outcome["risk_score"],
+        "risk_score": risk_score,
         "risk_level": level,
         "headline": headline,
         "advisory": _advisory_summary(advisory_block, level),
+        "context": context,
         "caveats": advisory_messages.caveats(
             mode="live", basis=basis, live_incomplete=bool(detail.get("failed_points"))
         ),

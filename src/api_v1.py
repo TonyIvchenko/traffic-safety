@@ -32,6 +32,7 @@ import empirical_bayes
 import exposure
 import facilities
 import grant_html
+import hazard_overlay
 import impact
 import model_card
 import notify
@@ -467,6 +468,13 @@ def _validate_watch_params(kind: str, params: dict) -> dict:
         normalized["horizon_hours"] = int(params.get("horizon_hours", 0))
         if not (0 <= normalized["horizon_hours"] <= 48):
             raise ValueError("horizon_hours must be 0-48")
+        # Optional dynamic-hazard screening overlay as the breach basis: the watch
+        # fires on the work-zone/traffic-speed-adjusted risk, not the raw model
+        # score. Point-specific, so only point watches accept it.
+        if params.get("context"):
+            if kind != "point":
+                raise ValueError("context overlay is only supported for point watches")
+            normalized["context"] = True
     except HTTPException:
         raise
     except (KeyError, TypeError, ValueError) as exc:
@@ -1073,6 +1081,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "email_configured": notify.email_configured(),
                 "breach_basis": "relative_to_local_weekly_normal",
                 "forecast_horizon_hours_max": 48,
+                "hazard_context": {
+                    "supported_kinds": ["point"],
+                    "factors": ["work_zone", "traffic_speed"],
+                },
                 "endpoints": [
                     "/v1/watches",
                     "/v1/watches/{id}",
@@ -1084,7 +1096,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     "creation. A separate scheduled evaluator scores each watch and "
                     "breaches on how unusual risk is for that place/time (relative to "
                     "its own weekly normal), not raw absolute risk. Set horizon_hours "
-                    "(0-48) to be alerted ahead of time. Channels: poll (status only), "
+                    "(0-48) to be alerted ahead of time. Point watches may set "
+                    "params.context=true to breach on the work-zone/traffic-speed "
+                    "hazard-adjusted risk (the same screening overlay as "
+                    "/v1/risk/point?context=true). Channels: poll (status only), "
                     "webhook (HMAC-signed), and email (requires a server SMTP relay; "
                     "email_configured reports whether one is set). The /alerts page is "
                     "a citizen-facing UI over these endpoints."
@@ -1604,59 +1619,19 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         traffic-speed hazard factors (each shown as a transparent factor), clamped
         to [0, 1]. The base model score is never mutated; this is an overlay.
         ``when`` may be shared across a batch of points (e.g. a route) so every
-        sample is evaluated against the same instant.
+        sample is evaluated against the same instant. The overlay math lives in
+        :mod:`hazard_overlay` so the watch evaluator shares one implementation.
         """
-        if when is None:
-            when = work_zones.utc_now()
-
-        factors: list[dict] = []
-        combined = 1.0
-
-        wz = deps.work_zone_provider().point_impact(lat, lon, when=when)
-        if wz["in_work_zone"] and wz["risk_multiplier"] != 1.0:
-            combined *= wz["risk_multiplier"]
-            factors.append(
-                {
-                    "source": "work_zone",
-                    "multiplier": wz["risk_multiplier"],
-                    "detail": {"count": wz["count"], "nearest": wz["nearest"]},
-                }
-            )
-
-        speed = deps.traffic_speed_provider().lookup(
-            lat, lon, period=traffic_speed.period_for_hour(hour)
+        return hazard_overlay.compute_overlay(
+            base_score,
+            lat,
+            lon,
+            hour,
+            work_zone_store=deps.work_zone_provider(),
+            traffic_speed_store=deps.traffic_speed_provider(),
+            when=when,
+            level_fn=_level_for_score,
         )
-        if speed["basis"] == "npmrds_segment" and speed["speed_risk_index"] != 1.0:
-            combined *= speed["speed_risk_index"]
-            factors.append(
-                {
-                    "source": "traffic_speed",
-                    "multiplier": speed["speed_risk_index"],
-                    "detail": {
-                        "period": speed["period"],
-                        "congestion_ratio": speed["congestion_ratio"],
-                        "observed_speed_mph": speed["observed_speed_mph"],
-                        "reference_speed_mph": speed["reference_speed_mph"],
-                    },
-                }
-            )
-
-        adjusted = max(0.0, min(1.0, base_score * combined))
-        return {
-            "applied": bool(factors),
-            "evaluated_at_utc": when.isoformat(),
-            "base_risk_score": round(base_score, 6),
-            "factors": factors,
-            "combined_multiplier": round(combined, 4),
-            "adjusted_risk_score": round(adjusted, 6),
-            "adjusted_risk_level": _level_for_score(adjusted),
-            "note": (
-                "Screening overlay: the base model score multiplied by current "
-                "work-zone and typical traffic-speed hazards. The factors are "
-                "screening multipliers, not a recalibrated model, and hazard-layer "
-                "coverage is uneven."
-            ),
-        }
 
     def _hazard_context(result: dict) -> dict:
         """Hazard overlay for a single ``/risk/point`` result."""

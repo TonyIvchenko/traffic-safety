@@ -148,6 +148,36 @@ def test_horizon_watch_accepted_and_range_checked(client):
     assert too_far.status_code == 422
 
 
+def test_point_watch_accepts_context_overlay(client):
+    ok = client.post(
+        "/v1/watches",
+        json={
+            "kind": "point",
+            "params": {"lat": 34.0, "lon": -118.0, "context": True},
+            "threshold_level": "high",
+        },
+    )
+    assert ok.status_code == 201
+    assert ok.json()["params"]["context"] is True
+
+    # Omitting context keeps params free of the key (back-compat / opt-in).
+    plain = client.post(
+        "/v1/watches",
+        json={"kind": "point", "params": {"lat": 34.0, "lon": -118.0}},
+    )
+    assert plain.status_code == 201
+    assert "context" not in plain.json()["params"]
+
+
+def test_context_overlay_rejected_for_non_point_watches(client):
+    # The overlay is point-specific; a region watch asking for it is a 422.
+    rejected = client.post(
+        "/v1/watches",
+        json={"kind": "region", "params": {"region_id": "los_angeles", "context": True}},
+    )
+    assert rejected.status_code == 422
+
+
 def test_email_watch_accepted_and_validated(client):
     ok = client.post(
         "/v1/watches",
@@ -191,5 +221,7 @@ def test_meta_documents_watches(client):
     assert set(watches["threshold_levels"]) == {"low", "moderate", "high", "extreme"}
     assert watches["breach_basis"] == "relative_to_local_weekly_normal"
     assert watches["forecast_horizon_hours_max"] == 48
+    assert watches["hazard_context"]["supported_kinds"] == ["point"]
+    assert set(watches["hazard_context"]["factors"]) == {"work_zone", "traffic_speed"}
     assert watches["ui"] == "/alerts"
     assert "/v1/watches" in watches["endpoints"]

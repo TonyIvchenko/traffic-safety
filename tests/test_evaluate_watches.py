@@ -313,6 +313,98 @@ def test_locally_normal_risk_does_not_breach_despite_high_absolute(store, webhoo
 
 
 # --------------------------------------------------------------------------- #
+# Context watches: fold the work-zone x traffic-speed hazard overlay into the
+# breach, so a point fires when live conditions push it over its own normal.
+# --------------------------------------------------------------------------- #
+
+
+class _FakeWorkZoneStore:
+    def __init__(self, multiplier: float):
+        self._multiplier = multiplier
+
+    def point_impact(self, lat, lon, *, when=None, radius_km=None):
+        if self._multiplier == 1.0:
+            return {"in_work_zone": False, "risk_multiplier": 1.0, "count": 0, "nearest": None}
+        return {
+            "in_work_zone": True,
+            "risk_multiplier": self._multiplier,
+            "count": 1,
+            "nearest": {"id": "wz-test"},
+        }
+
+
+class _FakeSpeedStore:
+    def __init__(self, index: float):
+        self._index = index
+
+    def lookup(self, lat, lon, *, period="peak", max_km=None):
+        if self._index == 1.0:
+            return {"basis": "default", "speed_risk_index": 1.0, "period": period}
+        return {
+            "basis": "npmrds_segment",
+            "speed_risk_index": self._index,
+            "period": period,
+            "congestion_ratio": 0.5,
+            "observed_speed_mph": 30.0,
+            "reference_speed_mph": 60.0,
+        }
+
+
+@pytest.fixture()
+def hazard_layers(monkeypatch):
+    """Fake work-zone (1.3x) + traffic-speed (1.25x) stores -> combined 1.625."""
+    monkeypatch.setattr(ew, "_work_zone_store", lambda: _FakeWorkZoneStore(1.3))
+    monkeypatch.setattr(ew, "_traffic_speed_store", lambda: _FakeSpeedStore(1.25))
+
+
+def _context_point_watch(store, **kwargs):
+    params = {"lat": 34.05, "lon": -118.24, "forecast_hours": 0, "provider": "auto",
+              "context": True}
+    return _point_watch(store, params=params, **kwargs)
+
+
+def test_context_watch_breaches_on_hazard_adjusted_risk(store, webhook_calls, hazard_layers, monkeypatch):
+    # Base 0.5 sits mid-normal (would not reach "high"); the 1.625 overlay lifts
+    # the adjusted risk to 0.8125, which is "high" for this cell's weekly normal.
+    monkeypatch.setattr(ew, "predict_traffic_safety_live", _fake_point("moderate", 0.5))
+    _context_point_watch(store)
+
+    summary = ew.run_once(store, now=NOW)
+
+    assert summary["breached"] == 1 and summary["notified"] == 1
+    ctx = webhook_calls[0]["payload"]["context"]
+    assert ctx["applied"] is True
+    assert ctx["combined_multiplier"] == pytest.approx(1.625)
+    assert {f["source"] for f in ctx["factors"]} == {"work_zone", "traffic_speed"}
+    assert ctx["base_risk_score"] == pytest.approx(0.5)
+    # The alert speaks in adjusted terms; the raw reading is preserved alongside.
+    assert webhook_calls[0]["payload"]["risk_score"] == pytest.approx(0.8125)
+    assert webhook_calls[0]["payload"]["detail"]["absolute_risk_level"] == "moderate"
+
+
+def test_same_point_without_context_does_not_breach(store, webhook_calls, hazard_layers, monkeypatch):
+    # Identical score + hazards present, but context off: raw 0.5 stays normal.
+    monkeypatch.setattr(ew, "predict_traffic_safety_live", _fake_point("moderate", 0.5))
+    _point_watch(store)  # no context in params
+
+    summary = ew.run_once(store, now=NOW)
+
+    assert summary["breached"] == 0 and webhook_calls == []
+
+
+def test_context_watch_with_no_hazards_behaves_like_base(store, webhook_calls, monkeypatch):
+    # Neutral hazard layers: a context watch is indistinguishable from a plain one.
+    monkeypatch.setattr(ew, "_work_zone_store", lambda: _FakeWorkZoneStore(1.0))
+    monkeypatch.setattr(ew, "_traffic_speed_store", lambda: _FakeSpeedStore(1.0))
+    monkeypatch.setattr(ew, "predict_traffic_safety_live", _fake_point("moderate", 0.5))
+    _context_point_watch(store)
+
+    summary = ew.run_once(store, now=NOW)
+
+    assert summary["breached"] == 0 and webhook_calls == []
+
+
+# --------------------------------------------------------------------------- #
 # Forecast-horizon watches (H1.2): scan the next N hours and alert ahead of time.
 # --------------------------------------------------------------------------- #
 

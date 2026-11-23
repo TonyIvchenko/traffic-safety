@@ -676,6 +676,12 @@ A watch has:
   HMAC-signed `POST`), or `email` (needs a server SMTP relay);
 - an optional **look-ahead** — `horizon_hours` (0–48): scan the forecast and
   alert *ahead* of time, reporting `lead_time_hours`;
+- an optional **hazard overlay** — `params.context: true` (point watches only):
+  breach on the work-zone/traffic-speed **hazard-adjusted** risk (the same
+  screening overlay as `/v1/risk/point?context=true`) rather than the raw model
+  score, so an alert can fire when a work zone or congestion pushes your location
+  above its own normal. The alert carries a `context` block with the factors and
+  the adjusted score;
 - a **cooldown** — minimum minutes between notifications.
 
 ### Serve the subscription API (`/v1/watches`)
