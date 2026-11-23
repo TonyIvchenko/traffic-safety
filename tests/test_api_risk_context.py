@@ -116,3 +116,58 @@ def test_route_context_surfaces_in_geojson():
     assert props["context"]["applied"] is True
     assert len(props["adjusted_risk_scores"]) == len(props["risk_scores"])
     assert len(props["adjusted_risk_levels"]) == len(props["risk_levels"])
+
+
+# One candidate crosses the I-10 DTLA hazard sample; the other is an out-of-
+# coverage ocean route that scores (and adjusts to) zero everywhere.
+_COMPARE_CONTEXT_BODY = {
+    "routes": [
+        {"label": "via_hazard", "waypoints": [[-118.2487, 34.0335], [-118.2410, 34.0335]]},
+        {"label": "ocean", "waypoints": [[-140.0, 30.0], [-140.1, 30.1]]},
+    ],
+    "mode": "climatology",
+    "day_of_week": 3,
+    "hour": 8,
+    "month": 9,
+    "sample_spacing_km": 5.0,
+    "objective": "mean",
+}
+
+
+def test_route_compare_ranks_by_adjusted_risk_with_context():
+    client = TestClient(MODULE.api)
+    payload = client.post(
+        "/v1/risk/route/compare?context=true", json=_COMPARE_CONTEXT_BODY
+    ).json()
+    assert payload["ranking_basis"] == "adjusted_context"
+
+    by_label = {c["label"]: c for c in payload["candidates"]}
+    assert all("context" in c for c in payload["candidates"])
+    # The hazard route fires the overlay (work zone 1.3 x peak congestion 1.25).
+    hottest = max(s["context"]["combined_multiplier"] for s in by_label["via_hazard"]["steps"])
+    assert hottest == pytest.approx(1.625)
+    assert by_label["via_hazard"]["context"]["samples_with_hazards"] >= 1
+
+    # The recommendation is the candidate with the lowest ADJUSTED mean.
+    def adjusted_mean(candidate):
+        return candidate["context"]["adjusted_route_risk_score_mean"]
+
+    recommended = payload["candidates"][payload["recommended_index"]]
+    assert adjusted_mean(recommended) == min(adjusted_mean(c) for c in payload["candidates"])
+    assert recommended["label"] == "ocean"
+
+
+def test_route_compare_base_ranking_without_context():
+    client = TestClient(MODULE.api)
+    payload = client.post("/v1/risk/route/compare", json=_COMPARE_CONTEXT_BODY).json()
+    assert payload["ranking_basis"] == "base"
+    assert all(c.get("context") is None for c in payload["candidates"])
+
+
+def test_route_compare_context_geojson():
+    client = TestClient(MODULE.api)
+    payload = client.post(
+        "/v1/risk/route/compare?context=true&format=geojson", json=_COMPARE_CONTEXT_BODY
+    ).json()
+    assert payload["ranking_basis"] == "adjusted_context"
+    assert all("context" in feature["properties"] for feature in payload["features"])

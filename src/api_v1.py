@@ -758,12 +758,14 @@ def _compare_geojson(result: dict) -> dict:
                     "route_risk_score_max": candidate["route_risk_score_max"],
                     "route_risk_level": candidate["route_risk_level"],
                     "high_risk_fraction": candidate["high_risk_fraction"],
+                    **({"context": candidate["context"]} if candidate.get("context") else {}),
                 },
             }
         )
     return {
         "type": "FeatureCollection",
         "objective": result["objective"],
+        "ranking_basis": result.get("ranking_basis", "base"),
         "recommended_index": result["recommended_index"],
         "features": features,
     }
@@ -2881,6 +2883,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         response: Response,
         body: RouteCompareRequest,
         output_format: str = Query("json", alias="format", description="'json' or 'geojson'"),
+        context: bool = Query(
+            False,
+            description="apply the work-zone & traffic-speed screening overlay and rank by the hazard-adjusted risk",
+        ),
     ):
         objective = body.objective.strip().lower()
         if objective not in {"mean", "max"}:
@@ -2922,10 +2928,24 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     status_code=502,
                     detail=f"weather provider request failed: {exc}",
                 ) from exc
+            if context:
+                scored = _apply_route_context(scored)
             candidates.append({"index": index, "label": candidate.label, **scored})
 
-        metric = "route_risk_score_mean" if objective == "mean" else "route_risk_score_max"
-        order = sorted(range(len(candidates)), key=lambda i: candidates[i][metric])
+        # With the overlay on, rank by the hazard-adjusted aggregate ("which route
+        # is safest *now*"); otherwise rank by the base model aggregate.
+        if context:
+            metric = (
+                "adjusted_route_risk_score_mean"
+                if objective == "mean"
+                else "adjusted_route_risk_score_max"
+            )
+            order = sorted(range(len(candidates)), key=lambda i: candidates[i]["context"][metric])
+            ranking_basis = "adjusted_context"
+        else:
+            metric = "route_risk_score_mean" if objective == "mean" else "route_risk_score_max"
+            order = sorted(range(len(candidates)), key=lambda i: candidates[i][metric])
+            ranking_basis = "base"
         for position, candidate_index in enumerate(order):
             candidates[candidate_index]["rank"] = position + 1
             candidates[candidate_index]["recommended"] = position == 0
@@ -2933,6 +2953,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
 
         result = {
             "objective": objective,
+            "ranking_basis": ranking_basis,
             "mode": candidates[0]["mode"],
             "model_version": deps.model_version,
             "recommended_index": recommended_index,
