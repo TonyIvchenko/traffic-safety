@@ -1801,6 +1801,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         compare: bool = Query(
             False, description="include a normal-vs-now comparison (live mode only)"
         ),
+        context: bool = Query(
+            False,
+            description="apply current work-zone & traffic-speed hazards as a screening adjustment, with a hazard-adjusted advisory",
+        ),
     ) -> dict:
         mode_norm = mode.strip().lower()
         if mode_norm not in {"climatology", "live"}:
@@ -1871,6 +1875,23 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         if compare and mode_norm == "live":
             normal_score = profile[frame_idx] if 0 <= frame_idx < len(profile) else 0.0
             payload["compared_to_normal"] = region_index.compare_to_normal(score, normal_score)
+
+        # Hazard screening overlay: adjust the base score by current work-zone and
+        # traffic-speed hazards, then recompute the advisory from the adjusted
+        # score so the level/percentile reflect "now, given current conditions"
+        # against this location's normal week. The base advisory is left intact.
+        if context:
+            ctx = _hazard_context_for(
+                float(lat), float(lon), int(result.get("local_hour", hour)), score
+            )
+            adjusted_advisory = advisory.relative_advisory(
+                ctx["adjusted_risk_score"], profile, drivers=drivers
+            )
+            adjusted_advisory["message"] = advisory_messages.compose(
+                adjusted_advisory, frame_idx=frame_idx
+            )
+            ctx["advisory"] = adjusted_advisory
+            payload["context"] = ctx
 
         return payload
 

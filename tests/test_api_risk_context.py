@@ -171,3 +171,34 @@ def test_route_compare_context_geojson():
     ).json()
     assert payload["ranking_basis"] == "adjusted_context"
     assert all("context" in feature["properties"] for feature in payload["features"])
+
+
+def test_advisory_point_context_adds_hazard_adjusted_advisory():
+    client = TestClient(MODULE.api)
+    # Same I-10 DTLA point + peak hour the point overlay uses (combined 1.625).
+    payload = client.get(
+        "/v1/advisory/point?lat=34.0335&lon=-118.2487&day_of_week=3&hour=8&month=9&context=true"
+    ).json()
+
+    # The base advisory is still present and untouched.
+    base_advisory = payload["advisory"]
+    assert base_advisory["risk_score"] == pytest.approx(payload["risk_score"])
+
+    ctx = payload["context"]
+    assert ctx["applied"] is True
+    assert ctx["combined_multiplier"] == pytest.approx(1.625)
+    assert {f["source"] for f in ctx["factors"]} == {"work_zone", "traffic_speed"}
+    # The overlay carries a hazard-adjusted advisory recomputed from the adjusted
+    # score; it never reads lower than the base advisory's level.
+    adjusted_advisory = ctx["advisory"]
+    assert adjusted_advisory["risk_score"] == pytest.approx(ctx["adjusted_risk_score"], abs=1e-4)
+    assert adjusted_advisory["level_index"] >= base_advisory["level_index"]
+    assert adjusted_advisory["message"]
+
+
+def test_advisory_point_context_absent_when_not_requested():
+    client = TestClient(MODULE.api)
+    payload = client.get(
+        "/v1/advisory/point?lat=34.0335&lon=-118.2487&day_of_week=3&hour=8&month=9"
+    ).json()
+    assert payload.get("context") is None  # opt-in only

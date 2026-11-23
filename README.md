@@ -155,6 +155,10 @@ point and adds a route-level `context` block with the adjusted-score aggregates
 `POST /v1/risk/route/compare?context=true` goes one step further and ranks the
 candidate routes by their hazard-adjusted risk (`ranking_basis: adjusted_context`),
 so the recommendation reflects which route is safest given current conditions.
+`GET /v1/advisory/point?context=true` adds the same overlay and a hazard-adjusted
+advisory — the "AQI for driving" level/percentile recomputed from the adjusted
+score against this location's normal week — in a `context` block, leaving the
+base advisory untouched.
 
 Examples:
 
