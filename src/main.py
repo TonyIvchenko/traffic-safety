@@ -650,6 +650,7 @@ def _alerts_page_content() -> str:
         </div>
         <aside class="alerts-side">
           <div id="alerts-detail" class="alerts-detail" hidden></div>
+          <div id="alerts-vru" class="alerts-vru" hidden></div>
           <ol id="alerts-ranklist" class="alerts-ranklist" aria-label="Metros ranked by how unusual risk is now"></ol>
         </aside>
       </section>
@@ -663,6 +664,13 @@ def _alerts_page_content() -> str:
         </p>
         <form id="watch-form">
           <div class="watch-grid">
+            <div class="watch-field">
+              <label for="watch-target">What to watch</label>
+              <select id="watch-target" name="target">
+                <option value="region" selected>Overall driving risk</option>
+                <option value="vru">Pedestrians &amp; cyclists (metro center)</option>
+              </select>
+            </div>
             <div class="watch-field">
               <label for="watch-threshold">Alert me at</label>
               <select id="watch-threshold" name="threshold_level">

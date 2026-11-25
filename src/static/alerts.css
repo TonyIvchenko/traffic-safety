@@ -135,6 +135,18 @@
 .alerts-detail .caveats { margin: 10px 0 0; padding-left: 18px; color: var(--alx-muted); font-size: 0.8rem; }
 .alerts-detail .caveats li { margin: 3px 0; }
 
+.alerts-vru {
+  background: var(--alx-panel);
+  border: 1px solid var(--alx-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.alerts-vru .vru-head { font-weight: 700; font-size: 0.95rem; }
+.alerts-vru .vru-where { font-weight: 400; color: var(--alx-muted); font-size: 0.8rem; }
+.alerts-vru .vru-body { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.alerts-vru .vru-body.muted { color: var(--alx-muted); font-size: 0.86rem; }
+.alerts-vru .vru-note { color: var(--alx-muted); font-size: 0.84rem; }
+
 .alerts-ranklist {
   list-style: none; margin: 0; padding: 0;
   background: var(--alx-panel);

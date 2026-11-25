@@ -43,6 +43,33 @@
   const colorFor = (advisory) =>
     (advisory && advisory.color) || LEVEL_COLORS[advisory && advisory.level] || "#8899aa";
 
+  // Relative-advisory bands (match the server's RELATIVE_ADVISORY_THRESHOLDS) so
+  // the VRU reading is expressed the same way as the metro advisory: how unusual
+  // pedestrian/cyclist risk is for this place and hour, not a raw absolute score.
+  const REL_BANDS = [[0.5, "Low"], [0.7, "Moderate"], [0.85, "Elevated"], [0.95, "High"]];
+  const relativeLevel = (pct) => {
+    for (const [upper, name] of REL_BANDS) if (pct < upper) return name;
+    return "Extreme";
+  };
+  const relativeDescriptor = (pct) => {
+    if (pct < 0.5) return "below normal";
+    if (pct < 0.7) return "near normal";
+    if (pct < 0.85) return "above normal";
+    if (pct < 0.95) return "well above normal";
+    return "near this spot's weekly peak";
+  };
+  const percentileOf = (value, ref) => {
+    const nums = ref.filter((n) => typeof n === "number" && Number.isFinite(n));
+    if (nums.length < 2 || new Set(nums).size < 2) return null; // no usable signal
+    let below = 0;
+    let equal = 0;
+    for (const n of nums) {
+      if (n < value) below += 1;
+      else if (n === value) equal += 1;
+    }
+    return (below + 0.5 * equal) / nums.length;
+  };
+
   const bootstrap = () => {
     const root = document.getElementById("alerts-shell");
     if (!root || root.dataset.ready === "1") return;
@@ -59,6 +86,7 @@
     const svg = root.querySelector("#alerts-map");
     const rankList = root.querySelector("#alerts-ranklist");
     const detail = root.querySelector("#alerts-detail");
+    const vruPanel = root.querySelector("#alerts-vru");
     const subscribe = root.querySelector("#alerts-subscribe");
     const frameLabel = root.querySelector("#alerts-frame");
     const statusNode = root.querySelector("#alerts-status");
@@ -70,6 +98,7 @@
     const destInput = form.querySelector('[name="destination"]');
     const destLabel = form.querySelector("#watch-dest-label");
     const regionNameNode = form.querySelector("#watch-region-name");
+    const targetSelect = form.querySelector('[name="target"]');
 
     const state = { regions: [], byId: new Map(), selected: null };
 
@@ -152,6 +181,46 @@
       detail.hidden = false;
     };
 
+    const renderVru = async (region) => {
+      // Pedestrian/cyclist risk at the metro centroid, shown relative to that
+      // spot's own VRU week (absolute VRU scores are tiny, so relative is the
+      // only sensible reading). Independent of the metro advisory fetch.
+      if (!vruPanel) return;
+      const c = centroid(region.bbox);
+      const { day_of_week, hour, month } = nowFrame();
+      const frameIdx = (day_of_week - 1) * 24 + hour;
+      vruPanel.hidden = false;
+      vruPanel.innerHTML =
+        `<div class="vru-head">Pedestrians &amp; cyclists</div>` +
+        `<div class="vru-body muted">Loading…</div>`;
+      try {
+        const resp = await fetch(
+          `${api}/vru/point/weekly?lat=${c.lat}&lon=${c.lon}&month=${month}`,
+          { headers: { Accept: "application/json" } }
+        );
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const profile = Array.isArray(data.profile) ? data.profile : [];
+        const pct = percentileOf(profile[frameIdx], profile);
+        if (!data.in_coverage || pct == null) {
+          vruPanel.innerHTML =
+            `<div class="vru-head">Pedestrians &amp; cyclists</div>` +
+            `<div class="vru-body muted">No pedestrian/cyclist model coverage at this metro's center.</div>`;
+          return;
+        }
+        const level = relativeLevel(pct);
+        vruPanel.innerHTML =
+          `<div class="vru-head">Pedestrians &amp; cyclists` +
+          ` <span class="vru-where">metro center · relative to its own week</span></div>` +
+          `<div class="vru-body">` +
+          `<span class="level-chip" style="background:${esc(LEVEL_COLORS[level] || "#8899aa")}">${esc(level)}</span>` +
+          `<span class="vru-note">${esc(relativeDescriptor(pct))} · ${Math.round(pct * 100)}th pct for this hour</span>` +
+          `</div>`;
+      } catch (err) {
+        vruPanel.hidden = true;
+      }
+    };
+
     const openSubscribe = (region) => {
       regionNameNode.textContent = region.region_name;
       form.dataset.regionId = region.region_id;
@@ -167,6 +236,7 @@
       renderRankList();
       openSubscribe(region);
       renderDetail(region, null); // show the climatology estimate immediately
+      renderVru(region); // pedestrian/cyclist reading, in parallel
       setStatus(`Loading live conditions for ${region.region_name}…`);
       try {
         const resp = await fetch(
@@ -270,15 +340,34 @@
       const regionId = form.dataset.regionId;
       if (!regionId) return;
       const channel = channelSelect.value;
-      const body = {
-        kind: "region",
-        params: {
-          region_id: regionId,
-          horizon_hours: Number(form.querySelector('[name="horizon_hours"]').value || 0),
-        },
-        threshold_level: form.querySelector('[name="threshold_level"]').value,
-        channel,
-      };
+      const horizon = Number(form.querySelector('[name="horizon_hours"]').value || 0);
+      const threshold = form.querySelector('[name="threshold_level"]').value;
+      const target = targetSelect ? targetSelect.value : "region";
+
+      let body;
+      if (target === "vru") {
+        // A pedestrian/cyclist watch at the metro centroid (point geometry).
+        const region = state.byId.get(regionId);
+        if (!region) return;
+        const c = centroid(region.bbox);
+        body = {
+          kind: "vru",
+          params: {
+            lat: Number(c.lat.toFixed(5)),
+            lon: Number(c.lon.toFixed(5)),
+            horizon_hours: horizon,
+          },
+          threshold_level: threshold,
+          channel,
+        };
+      } else {
+        body = {
+          kind: "region",
+          params: { region_id: regionId, horizon_hours: horizon },
+          threshold_level: threshold,
+          channel,
+        };
+      }
       if (channel === "email") body.email = destInput.value.trim();
       if (channel === "webhook") body.webhook_url = destInput.value.trim();
 

@@ -27,6 +27,10 @@ def test_alerts_page_renders_shell_and_assets():
     assert 'id="alerts-shell"' in body
     assert 'id="watch-form"' in body
     assert 'id="alerts-map"' in body
+    # The pedestrian/cyclist (VRU) reading panel + the "what to watch" selector.
+    assert 'id="alerts-vru"' in body
+    assert 'id="watch-target"' in body
+    assert 'value="vru"' in body
     # Citizen framing: relative-to-normal advisory, not raw absolute risk.
     assert "typical week" in body
     # The page pulls in its own stylesheet and controller.
@@ -57,3 +61,4 @@ def test_alerts_static_assets_are_served():
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     assert "advisory/national" in js.text  # the page consumes the public advisory API
+    assert "vru/point/weekly" in js.text  # and the pedestrian/cyclist layer
