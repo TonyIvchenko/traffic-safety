@@ -421,7 +421,9 @@ def _validate_watch_params(kind: str, params: dict) -> dict:
     """Normalize/validate watch geometry params; raises 422 on bad shapes."""
     params = dict(params or {})
     try:
-        if kind == "point":
+        if kind in ("point", "vru"):
+            # 'vru' watches the pedestrian/cyclist layer at the same geometry as a
+            # 'point' watch (a single lat/lon), just against a different model.
             lat, lon = float(params["lat"]), float(params["lon"])
             if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
                 raise ValueError("lat/lon out of range")
@@ -462,7 +464,7 @@ def _validate_watch_params(kind: str, params: dict) -> dict:
                 "forecast_hours": int(params.get("forecast_hours", 0)),
             }
         else:
-            raise ValueError("kind must be 'point', 'route', 'area', or 'region'")
+            raise ValueError("kind must be 'point', 'vru', 'route', 'area', or 'region'")
         # Forecast-horizon watches scan the next N hours and alert ahead of time;
         # 0 (the default) keeps the single-shot "evaluate now" behavior.
         normalized["horizon_hours"] = int(params.get("horizon_hours", 0))
@@ -1075,7 +1077,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             },
             "watches": {
                 "enabled": True,
-                "kinds": ["point", "route", "area", "region"],
+                "kinds": ["point", "vru", "route", "area", "region"],
                 "channels": ["poll", "webhook", "email"],
                 "threshold_levels": ["low", "moderate", "high", "extreme"],
                 "email_configured": notify.email_configured(),
@@ -1096,7 +1098,9 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     "creation. A separate scheduled evaluator scores each watch and "
                     "breaches on how unusual risk is for that place/time (relative to "
                     "its own weekly normal), not raw absolute risk. Set horizon_hours "
-                    "(0-48) to be alerted ahead of time. Point watches may set "
+                    "(0-48) to be alerted ahead of time. A 'vru' watch tracks the "
+                    "pedestrian/cyclist layer at a point (relative to that point's own "
+                    "VRU weekly normal). Point watches may set "
                     "params.context=true to breach on the work-zone/traffic-speed "
                     "hazard-adjusted risk (the same screening overlay as "
                     "/v1/risk/point?context=true). Channels: poll (status only), "

@@ -668,8 +668,8 @@ app) is a point-and-click UI over these endpoints.
 
 A watch has:
 
-- a **kind** — `point`, `route`, `area` (bounding box), or `region` (a metro from
-  the advisory catalog);
+- a **kind** — `point`, `vru` (the pedestrian/cyclist layer at a point), `route`,
+  `area` (bounding box), or `region` (a metro from the advisory catalog);
 - a **threshold** — `low` / `moderate` / `high` / `extreme` (the relative level
   that triggers an alert);
 - a **channel** — `poll` (status only, read via `GET`), `webhook` (an

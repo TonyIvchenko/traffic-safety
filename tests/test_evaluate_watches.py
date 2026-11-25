@@ -313,6 +313,80 @@ def test_locally_normal_risk_does_not_breach_despite_high_absolute(store, webhoo
 
 
 # --------------------------------------------------------------------------- #
+# VRU watches: track the pedestrian/cyclist layer at a point, breaching relative
+# to that point's own VRU weekly normal (absolute VRU risk is always small).
+# --------------------------------------------------------------------------- #
+
+
+class _FakeVRULayer:
+    def __init__(self, score: float, profile: list[float]):
+        self._score = score
+        self._profile = profile
+
+    def score_point(self, lat, lon, *, day_of_week, hour, month):
+        return {
+            "risk_score": self._score,
+            "risk_level": "low",  # VRU absolute scores are small; relative is the point
+            "target": "pedestrian_or_cyclist_crash",
+            "in_coverage": True,
+            "confidence": 0.8,
+            "model_version": "vru-test",
+        }
+
+    def weekly_profile(self, lat, lon, *, month=1):
+        return list(self._profile)
+
+
+def _fake_clock(**_kwargs):
+    # The VRU evaluator uses the live predictor only to learn the local time.
+    return {"risk_score": 0.5, "risk_level": "extreme",
+            "local_day_of_week": 3, "local_hour": 17, "month": 7}
+
+
+def _vru_watch(store, **kwargs):
+    defaults = dict(
+        kind="vru",
+        params={"lat": 34.05, "lon": -118.24, "forecast_hours": 0, "provider": "auto"},
+        threshold_level="high",
+        channel="webhook",
+        webhook_url="https://example.test/hook",
+    )
+    defaults.update(kwargs)
+    return store.create_watch(**defaults)
+
+
+def test_vru_watch_breaches_relative_to_its_own_normal(store, webhook_calls, monkeypatch):
+    # 0.19 against a 0.0..0.2 weekly normal is near this point's VRU peak, so it
+    # breaches "high" even though its absolute VRU level is "low".
+    profile = [0.2 * i / 167 for i in range(168)]
+    monkeypatch.setattr(ew, "predict_traffic_safety_live", _fake_clock)
+    monkeypatch.setattr(ew, "_vru_layer", lambda: _FakeVRULayer(0.19, profile))
+    _vru_watch(store)
+
+    summary = ew.run_once(store, now=NOW)
+
+    assert summary["breached"] == 1 and summary["notified"] == 1
+    payload = webhook_calls[0]["payload"]
+    assert payload["basis"] == "relative_to_local_weekly_normal"
+    assert payload["detail"]["layer"] == "vru"
+    assert payload["detail"]["target"] == "pedestrian_or_cyclist_crash"
+    # The raw absolute VRU level is preserved and is "low" -- the whole reason
+    # relative alerting matters for a sparse target like VRU crashes.
+    assert payload["detail"]["absolute_risk_level"] == "low"
+
+
+def test_vru_watch_locally_normal_does_not_breach(store, webhook_calls, monkeypatch):
+    profile = [0.2 * i / 167 for i in range(168)]
+    monkeypatch.setattr(ew, "predict_traffic_safety_live", _fake_clock)
+    monkeypatch.setattr(ew, "_vru_layer", lambda: _FakeVRULayer(0.05, profile))
+    _vru_watch(store)
+
+    summary = ew.run_once(store, now=NOW)
+
+    assert summary["breached"] == 0 and webhook_calls == []
+
+
+# --------------------------------------------------------------------------- #
 # Context watches: fold the work-zone x traffic-speed hazard overlay into the
 # breach, so a point fires when live conditions push it over its own normal.
 # --------------------------------------------------------------------------- #

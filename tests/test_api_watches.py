@@ -148,6 +148,26 @@ def test_horizon_watch_accepted_and_range_checked(client):
     assert too_far.status_code == 422
 
 
+def test_vru_watch_accepted_and_validated(client):
+    created = client.post(
+        "/v1/watches",
+        json={
+            "kind": "vru",
+            "params": {"lat": 34.05, "lon": -118.24, "horizon_hours": 6},
+            "threshold_level": "high",
+        },
+    )
+    assert created.status_code == 201
+    payload = created.json()
+    assert payload["kind"] == "vru"
+    assert payload["params"]["lat"] == 34.05 and payload["params"]["lon"] == -118.24
+    assert payload["params"]["horizon_hours"] == 6
+
+    # VRU is point-geometry: missing coordinates is a 422, same as a point watch.
+    bad = client.post("/v1/watches", json={"kind": "vru", "params": {"lat": 34.05}})
+    assert bad.status_code == 422
+
+
 def test_point_watch_accepts_context_overlay(client):
     ok = client.post(
         "/v1/watches",
@@ -214,7 +234,7 @@ def test_email_watch_accepted_and_validated(client):
 def test_meta_documents_watches(client):
     watches = client.get("/v1/meta").json()["watches"]
     assert watches["enabled"] is True
-    assert set(watches["kinds"]) == {"point", "route", "area", "region"}
+    assert set(watches["kinds"]) == {"point", "vru", "route", "area", "region"}
     assert "email" in watches["channels"]
     assert "email_configured" in watches
     # Horizon-1 capabilities are advertised so clients can discover them.

@@ -64,6 +64,7 @@ from predict import (
     weekly_risk_profile,
 )
 from traffic_speed import load_traffic_speed_store
+from vru_runtime import load_vru_layer
 from watch_store import WatchStore, get_default_store, level_at_least
 from work_zones import load_work_zone_store
 
@@ -84,6 +85,11 @@ def _work_zone_store():
 def _traffic_speed_store():
     """Process-wide traffic-speed store (indirection kept patchable for tests)."""
     return load_traffic_speed_store()
+
+
+def _vru_layer():
+    """Process-wide VRU layer (indirection kept patchable for tests)."""
+    return load_vru_layer()
 
 
 def _hazard_overlay_for(outcome: dict, when: datetime):
@@ -149,6 +155,48 @@ def evaluate_point(params: dict, *, forecast_hours_override: int | None = None) 
             "weather_source": result.get("weather_source"),
             "live_provider": result.get("live_provider"),
             "hazards": (result.get("hazards") or {}).get("labels", []),
+        },
+    }
+
+
+def evaluate_vru_point(params: dict, *, forecast_hours_override: int | None = None) -> dict:
+    """Score the pedestrian/cyclist (VRU) layer at a point.
+
+    The VRU model is climatological (lat/lon/day/hour/month), so the live
+    predictor is used only to resolve the *current* local time at the point (and
+    the forecast instant for horizon watches). The breach is relative to that
+    point's own VRU weekly normal -- a ``relative`` block is precomputed here from
+    the VRU weekly profile, exactly as the region evaluator does for its metro
+    climatology -- so a watch fires when VRU risk is unusually high for the time.
+    """
+    lat, lon = float(params["lat"]), float(params["lon"])
+    clock = predict_traffic_safety_live(
+        lat=lat,
+        lon=lon,
+        forecast_hours=_forecast_hours(params, forecast_hours_override),
+        provider=params.get("provider", "auto"),
+    )
+    dow = int(clock.get("local_day_of_week") or 1)
+    hour = int(clock.get("local_hour") or 0)
+    month = int(clock.get("month") or datetime.now(timezone.utc).month)
+
+    layer = _vru_layer()
+    scored = layer.score_point(lat, lon, day_of_week=dow, hour=hour, month=month)
+    profile = layer.weekly_profile(lat, lon, month=month)
+    relative = advisory.relative_advisory(float(scored["risk_score"]), list(profile))
+    return {
+        "risk_score": float(scored["risk_score"]),
+        "risk_level": scored["risk_level"],
+        "ref": {"lat": lat, "lon": lon},
+        "relative": relative,
+        "location_name": None,
+        "frame_idx": _frame_idx_from(clock),
+        "detail": {
+            "layer": "vru",
+            "target": scored.get("target"),
+            "in_coverage": scored.get("in_coverage"),
+            "confidence": scored.get("confidence"),
+            "model_version": scored.get("model_version"),
         },
     }
 
@@ -269,6 +317,7 @@ def evaluate_region(params: dict, *, forecast_hours_override: int | None = None)
 
 EVALUATORS = {
     "point": evaluate_point,
+    "vru": evaluate_vru_point,
     "route": evaluate_route,
     "area": evaluate_area,
     "region": evaluate_region,
