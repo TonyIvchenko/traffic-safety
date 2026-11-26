@@ -45,6 +45,8 @@ MODEL_DEPENDENT = (
     "test_api_v1.py::test_v1_advisory_point_live_folds_hazards_and_compares",
     "test_api_v1.py::test_v1_advisory_region_by_id",
     "test_api_v1.py::test_v1_advisory_region_live_and_compare",
+    "test_api_v1.py::test_v1_advisory_region_context_live_overlay",
+    "test_api_v1.py::test_v1_advisory_region_context_overlay_fires_on_hazard",
     "test_api_v1.py::test_v1_advisory_national_json",
     "test_api_v1.py::test_v1_evacuate_compass_climatology",
     "test_api_v1.py::test_v1_evacuate_toward_facilities",
