@@ -1705,6 +1705,60 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         }
         return {**result, "steps": new_steps, "context": route_context}
 
+    def _region_hazard_context(
+        samples: list[dict], profile, hour: int, frame_idx: int, region_name: str, when=None
+    ) -> dict:
+        """Hazard overlay for a region: re-score each grid sample, re-aggregate.
+
+        ``samples`` are the region's live grid points ``{lat, lon, score}``. Each
+        is passed through the same point overlay, then the adjusted scores are
+        re-reduced (p90, as the live index does) into an adjusted representative
+        risk and a hazard-adjusted relative advisory against the region's own
+        (unchanged) weekly normal. Hazards are point-specific, so this flags where
+        in the metro they bite rather than scaling the whole aggregate uniformly.
+        """
+        if when is None:
+            when = work_zones.utc_now()
+        adjusted: list[float] = []
+        with_hazards = 0
+        sources: set[str] = set()
+        for sample in samples:
+            ctx = _hazard_context_for(
+                float(sample["lat"]),
+                float(sample["lon"]),
+                hour,
+                float(sample["score"]),
+                when=when,
+            )
+            adjusted.append(ctx["adjusted_risk_score"])
+            if ctx["applied"]:
+                with_hazards += 1
+                sources.update(factor["source"] for factor in ctx["factors"])
+
+        adjusted_p90 = round(region_index.reduce_scores(adjusted, "p90"), 4)
+        adjusted_advisory = advisory.relative_advisory(adjusted_p90, profile)
+        adjusted_advisory["message"] = advisory_messages.compose(
+            adjusted_advisory, location_name=region_name, frame_idx=frame_idx
+        )
+        return {
+            "applied": with_hazards > 0,
+            "evaluated_at_utc": when.isoformat(),
+            "samples_evaluated": len(adjusted),
+            "samples_with_hazards": with_hazards,
+            "factor_sources": sorted(sources),
+            "adjusted_risk_score": adjusted_p90,
+            "adjusted_risk_mean": round(region_index.reduce_scores(adjusted, "mean"), 4),
+            "adjusted_risk_max": round(region_index.reduce_scores(adjusted, "max"), 4),
+            "adjusted_advisory": adjusted_advisory,
+            "note": (
+                "Screening overlay: each sampled grid point's base model score "
+                "multiplied by current work-zone and typical traffic-speed hazards, "
+                "then re-aggregated (p90) and compared to the metro's own weekly "
+                "normal. Hazards are point-specific and coverage is uneven, so this "
+                "flags where the metro is affected rather than scaling it uniformly."
+            ),
+        }
+
     @router.get(
         "/risk/point",
         response_model=PointRisk,
@@ -1892,6 +1946,11 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         compare: bool = Query(
             False, description="include a normal-vs-now comparison (live mode only)"
         ),
+        context: bool = Query(
+            False,
+            description="apply current work-zone & traffic-speed hazards to each "
+            "sampled grid point as a screening adjustment (live mode only)",
+        ),
     ) -> dict:
         mode_norm = mode.strip().lower()
         if mode_norm not in {"climatology", "live"}:
@@ -1933,7 +1992,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             advisory_block["message"] = advisory_messages.compose(
                 advisory_block, location_name=resolved["name"], frame_idx=requested_frame_idx
             )
-            return {
+            payload = {
                 "region_id": resolved["id"],
                 "region_name": resolved["name"],
                 "bbox": list(resolved["bbox"]),
@@ -1948,6 +2007,14 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     mode="climatology", basis=advisory_block["basis"]
                 ),
             }
+            if context:
+                # Hazards are current conditions, so the overlay needs live sampling.
+                payload["context"] = {
+                    "applied": False,
+                    "note": "The hazard overlay requires mode=live (work-zone and "
+                    "traffic-speed hazards are current conditions, not climatology).",
+                }
+            return payload
 
         # Live: sample the live predictor across the region's representative points.
         _validate_provider(provider)
@@ -1957,6 +2024,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         # relative advisory / comparison align the climatological reference frame to
         # *now*, not to the request's day_of_week/hour (irrelevant in live mode).
         captured: dict = {}
+        sampled: list[dict] = []  # per-point {lat, lon, score} for the hazard overlay
 
         def _predict(point_lat, point_lon):
             result = deps.predict_point_live(
@@ -1970,6 +2038,13 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     captured["frame_idx"] = (dow - 1) * 24 + hr
                 if isinstance(mo, int):
                     captured["month"] = mo
+            if context and isinstance(result, dict):
+                try:
+                    score_val = float(result.get("risk_score"))
+                except (TypeError, ValueError):
+                    score_val = None
+                if score_val is not None and math.isfinite(score_val):
+                    sampled.append({"lat": point_lat, "lon": point_lon, "score": score_val})
             return result
 
         index = region_index.live_region_index(_predict, resolved)
@@ -2015,6 +2090,14 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         if compare:
             normal_score = profile[live_frame_idx] if 0 <= live_frame_idx < len(profile) else 0.0
             payload["compared_to_normal"] = region_index.compare_to_normal(live_score, normal_score)
+        if context:
+            payload["context"] = _region_hazard_context(
+                sampled,
+                profile,
+                live_frame_idx % 24,
+                live_frame_idx,
+                resolved["name"],
+            )
         return payload
 
     @router.get(

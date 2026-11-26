@@ -109,6 +109,15 @@ def _reduce(values: list[float], statistic) -> float:
     return sum(clean) / len(clean)
 
 
+def reduce_scores(values: list[float], statistic="p90") -> float:
+    """Public alias for :func:`_reduce` so callers can re-aggregate region samples.
+
+    Used when a caller re-scores the region's grid points (e.g. applying a hazard
+    overlay) and needs the same representative reduction the live index uses.
+    """
+    return _reduce(values, statistic)
+
+
 def _cell_bounds(coverage, bbox, height: int, width: int):
     """Row/col index window for a bbox, or None if it falls outside the grid.
 

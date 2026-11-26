@@ -596,6 +596,100 @@ def test_v1_advisory_region_live_and_compare(monkeypatch):
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_v1_advisory_region_context_requires_live():
+    client = TestClient(MODULE.api)
+    payload = client.get(
+        "/v1/advisory/region?region=los_angeles&day_of_week=5&hour=17&context=true"
+    ).json()
+    # Hazards are current conditions, so the overlay is a no-op in climatology mode.
+    assert payload["context"]["applied"] is False
+    assert "mode=live" in payload["context"]["note"]
+
+
+def test_v1_advisory_region_context_absent_when_not_requested():
+    client = TestClient(MODULE.api)
+    payload = client.get(
+        "/v1/advisory/region?region=los_angeles&day_of_week=5&hour=17"
+    ).json()
+    assert payload.get("context") is None  # opt-in only
+
+
+def test_v1_advisory_region_context_live_overlay(monkeypatch):
+    snapshot = SimpleNamespace(
+        provider="nws",
+        provider_label="NWS",
+        observed_or_forecast="observation",
+        timestamp_local=datetime(2024, 9, 6, 17, 0, tzinfo=timezone.utc),
+        forecast_hours=0,
+        temp_c=20.0,
+        dewpoint_c=12.0,
+        relative_humidity_pct=60.0,
+        wind_speed_mps=4.0,
+        wet_hour=0.0,
+        summary="Clear",
+    )
+    import predict
+
+    monkeypatch.setattr(predict, "fetch_live_weather", lambda **kwargs: snapshot)
+    client = TestClient(MODULE.api)
+    payload = client.get(
+        "/v1/advisory/region?region=los_angeles&mode=live&context=true"
+    ).json()
+    assert payload["status"] == "ok"
+
+    ctx = payload["context"]
+    # The overlay scores every sampled grid point and re-aggregates (p90).
+    assert ctx["samples_evaluated"] == payload["sample_count"]
+    assert isinstance(ctx["samples_with_hazards"], int)
+    assert set(ctx["factor_sources"]) <= {"work_zone", "traffic_speed"}
+    assert 0.0 <= ctx["adjusted_risk_score"] <= 1.0
+    assert ctx["adjusted_advisory"]["level"] in {
+        "Low", "Moderate", "Elevated", "High", "Extreme"
+    }
+    # With no hazardous grid points the adjusted p90 equals the base p90; the base
+    # advisory and aggregates are never mutated by the overlay either way.
+    if not ctx["applied"]:
+        assert ctx["adjusted_risk_score"] == payload["risk_p90"]
+    assert payload["advisory"]["basis"] == "relative_to_local_weekly_normal"
+
+
+def test_v1_advisory_region_context_overlay_fires_on_hazard(monkeypatch):
+    snapshot = SimpleNamespace(
+        provider="nws",
+        provider_label="NWS",
+        observed_or_forecast="observation",
+        timestamp_local=datetime(2024, 9, 6, 17, 0, tzinfo=timezone.utc),
+        forecast_hours=0,
+        temp_c=20.0,
+        dewpoint_c=12.0,
+        relative_humidity_pct=60.0,
+        wind_speed_mps=4.0,
+        wet_hour=0.0,
+        summary="Clear",
+    )
+    import predict
+    import region_index
+
+    monkeypatch.setattr(predict, "fetch_live_weather", lambda **kwargs: snapshot)
+    # Force the region's representative grid to include the DTLA I-10 hazard point
+    # (active work zone + congested peak speed) so the overlay demonstrably fires.
+    hazard_grid = [{"lat": 34.0335, "lon": -118.2487}, {"lat": 34.20, "lon": -118.45}]
+    monkeypatch.setattr(
+        region_index, "grid_sample_points", lambda bbox, rows=3, cols=3: list(hazard_grid)
+    )
+    client = TestClient(MODULE.api)
+    payload = client.get(
+        "/v1/advisory/region?region=los_angeles&mode=live&context=true"
+    ).json()
+
+    ctx = payload["context"]
+    assert ctx["applied"] is True
+    assert ctx["samples_with_hazards"] >= 1
+    assert "work_zone" in ctx["factor_sources"]
+    # No sampled score decreases under the overlay, so the adjusted p90 is >= base.
+    assert ctx["adjusted_risk_score"] >= payload["risk_p90"]
+
+
 def test_v1_advisory_region_live_unavailable(monkeypatch):
     from live_weather import LiveWeatherProviderError
 

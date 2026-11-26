@@ -159,6 +159,12 @@ so the recommendation reflects which route is safest given current conditions.
 advisory — the "AQI for driving" level/percentile recomputed from the adjusted
 score against this location's normal week — in a `context` block, leaving the
 base advisory untouched.
+`GET /v1/advisory/region?mode=live&context=true` applies the overlay to every
+sampled grid point in the metro, re-aggregates (p90), and returns a `context`
+block with the hazard-adjusted regional advisory plus how many sampled points
+carry hazards — so you can see *where* in the metro conditions bite, not just a
+uniform scaling. (Hazards are current conditions, so the overlay needs
+`mode=live`; in climatology mode the block reports `applied: false`.)
 
 Examples:
 
