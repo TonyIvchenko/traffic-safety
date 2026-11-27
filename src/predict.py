@@ -23,6 +23,7 @@ if str(SRC_DIR) not in sys.path:
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
+import calibration
 from live_weather import fetch_live_weather
 from model_support import build_feature_matrix, lookup_weather_climatology
 import hazard_flags
@@ -76,6 +77,32 @@ def risk_level_for(probability: float, quantiles) -> str:
 
 def _risk_level(probability: float) -> str:
     return risk_level_for(probability, MODEL_BUNDLE.get("risk_quantiles"))
+
+
+def _calibrate_scalar(probability: float) -> float:
+    """Apply the bundle's baked-in probability calibrator to one raw score.
+
+    The calibrator (fit at training time, see scripts/train_model.py and
+    calibration.py) maps the model's raw probability to a better-calibrated one.
+    A bundle without a ``calibrator`` key — every bundle trained before this was
+    added — degrades to the raw (clamped) score, so existing models are unchanged.
+    The transform is monotonic, so it never reorders points: relative-advisory
+    percentiles are unaffected; only the absolute score/level shift.
+    """
+    cal = MODEL_BUNDLE.get("calibrator")
+    clamped = max(0.0, min(1.0, float(probability)))
+    if not cal:
+        return clamped
+    return float(calibration.apply_calibrator(cal, np.asarray([clamped], dtype=np.float64))[0])
+
+
+def _calibrate_array(probabilities: np.ndarray) -> np.ndarray:
+    """Vectorised :func:`_calibrate_scalar` for a batch of raw scores."""
+    clamped = np.clip(np.asarray(probabilities, dtype=np.float64), 0.0, 1.0)
+    cal = MODEL_BUNDLE.get("calibrator")
+    if not cal:
+        return clamped.astype(np.float32)
+    return np.asarray(calibration.apply_calibrator(cal, clamped), dtype=np.float32)
 
 
 def _bundle_array(key: str, dtype: np.dtype | type, default: object | None = None) -> np.ndarray:
@@ -314,8 +341,7 @@ def _predict_with_weather(
         wind_speed_mps=float(wind_speed_mps),
         wet_hour=float(wet_hour),
     )
-    probability = float(model.predict_proba(features)[0, 1])
-    probability = max(0.0, min(1.0, probability))
+    probability = _calibrate_scalar(float(model.predict_proba(features)[0, 1]))
     return {
         "model_version": MODEL_VERSION,
         "cell_id": cell_id,
@@ -511,8 +537,7 @@ def weekly_risk_profile(lat: float, lon: float, month: int = 1) -> np.ndarray:
             wet_hour=weather[:, 4],
         )
 
-    probabilities = model.predict_proba(features)[:, 1].astype(np.float32)
-    return np.clip(probabilities, 0.0, 1.0)
+    return _calibrate_array(model.predict_proba(features)[:, 1])
 
 
 def explain_prediction(
@@ -589,7 +614,7 @@ def explain_prediction(
         })
 
     def _proba(features: np.ndarray) -> float:
-        return float(min(1.0, max(0.0, model.predict_proba(features)[0, 1])))
+        return _calibrate_scalar(float(model.predict_proba(features)[0, 1]))
 
     actual_risk = _proba(row)
     baseline_row = row.copy()

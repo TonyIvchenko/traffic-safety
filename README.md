@@ -858,6 +858,15 @@ its ethical considerations (crash-data reporting bias, equity), and its caveats.
 It is composed live from the model bundle's own metadata, so it never drifts from
 the deployed model.
 
+**Calibrated probabilities.** Training fits a probability calibrator (isotonic or
+Platt, whichever lowers expected calibration error — see
+[src/calibration.py](src/calibration.py)) on the held-out evaluation split and
+bakes it into the model bundle; the API applies it to every raw model score so a
+reported `risk_score` reads as a trustworthy probability, not just a ranking. The
+map is monotonic, so it leaves the relative advisory's percentiles unchanged and
+only shifts the absolute score/level. Bundles trained before this (no baked-in
+calibrator) serve the raw score unchanged.
+
 The `meta.datasets` and `meta.validation` blocks at `/v1/meta` list the catalog
 size, formats, available validation schemas, and these endpoints.
 
