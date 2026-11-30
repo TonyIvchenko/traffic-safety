@@ -1607,6 +1607,11 @@ api.include_router(
                 "eval_years": list(MODEL_BUNDLE.get("eval_years", []) or []),
                 "negative_sampling_ratio": MODEL_BUNDLE.get("negative_ratio"),
                 "spatial_cells": len(MODEL_BUNDLE.get("candidate_cells", []) or []) or None,
+                "calibrator_method": (
+                    MODEL_BUNDLE["calibrator"].get("method")
+                    if isinstance(MODEL_BUNDLE.get("calibrator"), dict)
+                    else None
+                ),
             },
         )
     )

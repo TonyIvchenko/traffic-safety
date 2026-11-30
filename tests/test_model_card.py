@@ -81,6 +81,13 @@ def test_card_reports_real_details_and_metrics():
     }
     assert details["evaluation_window"]["start"] == 2024
 
+    # No calibrator in the metadata (a pre-calibration bundle) → raw probabilities.
+    assert details["probability_calibration"] == {
+        "calibrated": False,
+        "method": None,
+        "label": None,
+    }
+
     perf = card["metrics"]["performance"]
     assert perf["roc_auc"] == 0.8937
     assert perf["average_precision"] == 0.7154
@@ -159,12 +166,43 @@ def test_card_calibration_absent_when_no_report():
     assert "recalibration" not in calib
 
 
+def test_card_surfaces_baked_in_calibrator():
+    # A retrained bundle carries a non-identity recalibration map → calibrated.
+    metadata = dict(_METADATA, calibrator_method="isotonic")
+    pc = _card(metadata=metadata)["model_details"]["probability_calibration"]
+    assert pc == {
+        "calibrated": True,
+        "method": "isotonic",
+        "label": "isotonic regression",
+    }
+
+    metadata = dict(_METADATA, calibrator_method="platt")
+    pc = _card(metadata=metadata)["model_details"]["probability_calibration"]
+    assert pc["calibrated"] is True
+    assert pc["method"] == "platt"
+    assert pc["label"] == "Platt scaling (logistic)"
+
+
+def test_card_identity_calibrator_is_not_calibrated():
+    # An identity map means recalibration was evaluated but not worth applying.
+    metadata = dict(_METADATA, calibrator_method="identity")
+    pc = _card(metadata=metadata)["model_details"]["probability_calibration"]
+    assert pc["calibrated"] is False
+    assert pc["method"] == "identity"
+    assert pc["label"] == "none (raw probabilities)"
+
+
 def test_card_degrades_when_everything_missing():
     card = model_card.build_model_card(model_version="missing", model_ready=False)
     assert card["model_details"]["ready"] is False
     assert card["model_details"]["type"] is None
     assert card["model_details"]["training_window"] is None
     assert card["model_details"]["features"]["names"] == []
+    assert card["model_details"]["probability_calibration"] == {
+        "calibrated": False,
+        "method": None,
+        "label": None,
+    }
     assert card["metrics"]["performance"] == {}
     assert card["metrics"]["decision_thresholds"] == {}
     # Editorial sections are always present even with no model.

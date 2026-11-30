@@ -865,7 +865,10 @@ bakes it into the model bundle; the API applies it to every raw model score so a
 reported `risk_score` reads as a trustworthy probability, not just a ranking. The
 map is monotonic, so it leaves the relative advisory's percentiles unchanged and
 only shifts the absolute score/level. Bundles trained before this (no baked-in
-calibrator) serve the raw score unchanged.
+calibrator) serve the raw score unchanged. The model card declares which applies:
+`model_details.probability_calibration` reports `calibrated` plus the `method`
+(isotonic / Platt / none), so a consumer can see whether the probabilities it is
+reading have been recalibrated.
 
 The `meta.datasets` and `meta.validation` blocks at `/v1/meta` list the catalog
 size, formats, available validation schemas, and these endpoints.

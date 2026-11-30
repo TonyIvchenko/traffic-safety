@@ -130,6 +130,32 @@ def _int_or_none(value: object) -> int | None:
     return int(number) if number is not None else None
 
 
+# Human-readable names for the recalibration map that can be baked into the
+# serving model bundle (``bundle["calibrator"]["method"]``).
+_CALIBRATOR_LABELS = {
+    "identity": "none (raw probabilities)",
+    "platt": "Platt scaling (logistic)",
+    "isotonic": "isotonic regression",
+}
+
+
+def _probability_calibration(method: object) -> dict:
+    """Describe the recalibration map baked into the serving model bundle.
+
+    ``method`` is ``bundle["calibrator"]["method"]`` — ``None`` on bundles
+    trained before calibration baking (and on an ``identity`` map), which serve
+    raw, clamped probabilities. A non-identity method means the probabilities
+    the service returns are post-hoc recalibrated on that scale.
+    """
+    name = _clean_str(method)
+    calibrated = name is not None and name != "identity"
+    return {
+        "calibrated": calibrated,
+        "method": name,
+        "label": _CALIBRATOR_LABELS.get(name) if name else None,
+    }
+
+
 def _reliability_curve(bins: object) -> list:
     """Observed-vs-predicted points for the populated reliability bins."""
     curve = []
@@ -238,6 +264,9 @@ def build_model_card(
             "training_window": _year_span(metadata.get("train_years")),
             "evaluation_window": _year_span(metadata.get("eval_years")),
             "negative_sampling_ratio": metadata.get("negative_sampling_ratio"),
+            "probability_calibration": _probability_calibration(
+                metadata.get("calibrator_method")
+            ),
             "geographic_coverage": coverage or {},
         },
         "intended_use": {

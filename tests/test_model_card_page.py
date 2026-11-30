@@ -60,3 +60,5 @@ def test_model_card_static_assets_are_served():
     assert "javascript" in js.headers["content-type"]
     assert "model/card" in js.text  # the page consumes the model-card API
     assert "reliability_curve" in js.text  # it renders the calibration curve
+    # It surfaces the bundle's baked-in probability calibration in the details list.
+    assert "probability_calibration" in js.text

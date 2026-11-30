@@ -235,6 +235,13 @@
     const temporalText =
       num(temporal.frames) !== null ? `${fmtInt(temporal.frames)} hourly frames (weekly cycle)` : null;
 
+    const calib = details.probability_calibration || {};
+    const calibText = calib.calibrated
+      ? `${esc(calib.label || calib.method)} (baked in)`
+      : calib.method
+      ? "none (raw probabilities)"
+      : null;
+
     fill(
       "#card-details",
       dlRows([
@@ -252,6 +259,7 @@
             ? `${fmtInt(details.negative_sampling_ratio)}:1 non-crash:crash`
             : null,
         ],
+        ["Probability calibration", calibText],
         ["License", details.license ? esc(details.license) : null],
         ["Coverage", covText],
       ])

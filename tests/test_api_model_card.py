@@ -39,6 +39,12 @@ def test_model_card_endpoint_contract():
     assert isinstance(card["model_details"]["features"], dict)
     assert card["intended_use"]["out_of_scope_uses"]
 
+    # The baked-in probability-calibration descriptor is always present; the
+    # shipped bundle carries no calibrator, so it reports raw probabilities.
+    pc = card["model_details"]["probability_calibration"]
+    assert set(pc) == {"calibrated", "method", "label"}
+    assert isinstance(pc["calibrated"], bool)
+
     # When the trained bundle is present locally, the real provenance surfaces.
     if card["model_details"]["ready"]:
         assert card["model_details"]["type"]
