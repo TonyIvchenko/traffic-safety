@@ -1282,6 +1282,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "enabled": deps.vru_provider().ready,
                 "model_version": deps.vru_provider().model_version,
                 "target": deps.vru_provider().target,
+                "probability_calibration": deps.vru_provider().calibration,
                 "endpoints": ["/v1/vru/point", "/v1/vru/point/weekly"],
                 "note": (
                     "Pedestrian/cyclist crash-risk layer from FARS VRU-only history, "

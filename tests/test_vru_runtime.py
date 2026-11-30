@@ -56,3 +56,36 @@ def test_vru_out_of_coverage_point_is_zero():
     ocean = layer.score_point(0.0, 0.0, day_of_week=1, hour=0, month=1)
     assert ocean["in_coverage"] is False
     assert ocean["risk_score"] == 0.0
+
+
+# --- Baked-in probability calibrator (pure; no model bundle needed) -----------
+
+
+def test_calibrate_absent_calibrator_is_identity_with_clamping():
+    layer = vru_runtime.VRULayer({})  # no calibrator key
+    assert layer._calibrate(0.37) == pytest.approx(0.37)
+    assert layer._calibrate(1.4) == 1.0
+    assert layer._calibrate(-0.2) == 0.0
+
+
+def test_calibrate_applies_bundle_calibrator():
+    cal = {"method": "platt", "a": 0.5, "b": -1.0}
+    layer = vru_runtime.VRULayer({"calibrator": cal})
+    import calibration
+
+    shifted = 0
+    for prob in (0.1, 0.4, 0.8, 0.95):
+        expected = float(calibration.apply_calibrator(cal, np.asarray([prob]))[0])
+        assert layer._calibrate(prob) == pytest.approx(expected)
+        shifted += 1 if abs(layer._calibrate(prob) - prob) > 1e-6 else 0
+    assert shifted == 4  # a non-trivial map moves every score off its raw value
+
+
+def test_calibration_descriptor_reports_method():
+    assert vru_runtime.VRULayer({}).calibration == {"calibrated": False, "method": None}
+    assert vru_runtime.VRULayer(
+        {"calibrator": {"method": "identity"}}
+    ).calibration == {"calibrated": False, "method": "identity"}
+    assert vru_runtime.VRULayer(
+        {"calibrator": {"method": "isotonic", "x": [0.0, 1.0], "y": [0.0, 1.0]}}
+    ).calibration == {"calibrated": True, "method": "isotonic"}

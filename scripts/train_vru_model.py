@@ -24,6 +24,7 @@ REPO_DIR = Path(__file__).resolve().parents[1]
 if str(REPO_DIR) not in sys.path:
     sys.path.insert(0, str(REPO_DIR))
 
+import calibration
 from common import (
     CELL_WEATHER_STATIONS_PATH,
     NEGATIVE_RATIO,
@@ -42,7 +43,7 @@ from train_model import (
     weather_defaults_from_climatology,
 )
 
-VRU_MODEL_VERSION = "vru-0.1.0"
+VRU_MODEL_VERSION = "vru-0.2.0"
 
 
 def finalize_vru_bundle(bundle: dict, metrics: dict) -> dict:
@@ -111,6 +112,22 @@ def main() -> None:
     }
     print(metrics)
 
+    # Bake a probability calibrator into the VRU bundle, exactly as the all-crash
+    # trainer does: fit on the held-out eval split, measure before/after, and let
+    # build_bundle apply it so the VRU risk quantiles live on the calibrated scale.
+    # ROC-AUC/AP are invariant under the monotonic map; it degrades to identity if
+    # it can't improve ECE.
+    calibrator = calibration.fit_calibrator(y_eval, eval_prob, method="auto")
+    recal = calibration.recalibration_summary(y_eval, eval_prob, calibrator)
+    metrics["calibration_method"] = recal["method"]
+    metrics["val_ece_before"] = recal["ece_before"]
+    metrics["val_ece_after"] = recal["ece_after"]
+    print(
+        f"calibration: method={recal['method']} "
+        f"ECE {recal['ece_before']:.4f}->{recal['ece_after']:.4f} "
+        f"Brier {recal['brier_before']:.4f}->{recal['brier_after']:.4f}"
+    )
+
     bundle = build_bundle(
         model=model,
         events=events,
@@ -120,6 +137,7 @@ def main() -> None:
         metrics=metrics,
         train_years=args.train_years,
         eval_years=args.eval_years,
+        calibrator=calibrator,
     )
     bundle = finalize_vru_bundle(bundle, metrics)
     joblib.dump(bundle, VRU_MODEL_BUNDLE_PATH)

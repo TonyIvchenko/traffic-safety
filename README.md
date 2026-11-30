@@ -868,7 +868,9 @@ only shifts the absolute score/level. Bundles trained before this (no baked-in
 calibrator) serve the raw score unchanged. The model card declares which applies:
 `model_details.probability_calibration` reports `calibrated` plus the `method`
 (isotonic / Platt / none), so a consumer can see whether the probabilities it is
-reading have been recalibrated.
+reading have been recalibrated. The vulnerable-road-user layer carries its own
+baked-in calibrator the same way; `/v1/meta`'s `vru.probability_calibration`
+reports it.
 
 The `meta.datasets` and `meta.validation` blocks at `/v1/meta` list the catalog
 size, formats, available validation schemas, and these endpoints.

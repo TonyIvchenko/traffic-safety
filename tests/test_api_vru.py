@@ -60,3 +60,8 @@ def test_meta_documents_vru_layer():
     assert vru["target"] == "pedestrian_or_cyclist_crash"
     assert "/v1/vru/point" in vru["endpoints"]
     assert "/v1/vru/point/weekly" in vru["endpoints"]
+    # The VRU layer advertises whether its probabilities are recalibrated. The
+    # shipped bundle (vru-0.1.0) carries no calibrator, so it reports raw.
+    pc = vru["probability_calibration"]
+    assert set(pc) == {"calibrated", "method"}
+    assert isinstance(pc["calibrated"], bool)

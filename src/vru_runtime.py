@@ -23,6 +23,7 @@ from pathlib import Path
 import h3
 import numpy as np
 
+import calibration
 from model_support import lookup_weather_climatology
 import predict
 
@@ -39,6 +40,7 @@ class VRULayer:
     def __init__(self, bundle: dict | None) -> None:
         self.bundle = bundle or {}
         self.model = self.bundle.get("model")
+        self.calibrator = self.bundle.get("calibrator")
         self.model_version = str(self.bundle.get("model_version", "missing"))
         self.target = str(self.bundle.get("target", "pedestrian_or_cyclist_crash"))
         self.resolution = int(self.bundle.get("resolution", 5))
@@ -53,6 +55,20 @@ class VRULayer:
     @property
     def ready(self) -> bool:
         return self.model is not None and bool(self.cell_index)
+
+    @property
+    def calibration(self) -> dict:
+        """Describe the probability calibrator baked into this VRU bundle.
+
+        ``calibrated`` is True only for a non-identity map; a bundle without a
+        calibrator (every VRU bundle trained before calibration baking) or an
+        identity one serves raw probabilities.
+        """
+        method = self.calibrator.get("method") if isinstance(self.calibrator, dict) else None
+        return {
+            "calibrated": bool(method) and method != "identity",
+            "method": method,
+        }
 
     def _array(self, key: str, dtype) -> np.ndarray:
         return np.asarray(self.bundle[key], dtype=dtype)
@@ -89,6 +105,24 @@ class VRULayer:
             "weather_source": "climatology",
         }
 
+    def _calibrate(self, probability: float) -> float:
+        """Apply the VRU bundle's baked-in probability calibrator to a raw score.
+
+        Mirrors :func:`predict._calibrate_scalar` but reads this layer's own
+        bundle (fit by scripts/train_vru_model.py). A bundle without a
+        ``calibrator`` key — every VRU bundle trained before this was added —
+        degrades to the raw clamped score, so existing bundles are unchanged.
+        The transform is monotonic, so it never reorders points: the VRU
+        weekly-profile percentiles the /alerts page and VRU watches read stay
+        the same; only the absolute score/level shift.
+        """
+        clamped = max(0.0, min(1.0, float(probability)))
+        if not self.calibrator:
+            return clamped
+        return float(
+            calibration.apply_calibrator(self.calibrator, np.asarray([clamped], dtype=np.float64))[0]
+        )
+
     def _probability(self, idx: int, dow: int, hour: int, month: int) -> tuple[float, float, float]:
         totals = self._array("cell_total_counts", np.float32)
         hours = self._array("cell_hour_counts", np.float32)
@@ -113,8 +147,8 @@ class VRULayer:
             wind_speed_mps=float(weather[3]),
             wet_hour=float(weather[4]),
         )
-        probability = float(self.model.predict_proba(features)[0, 1])
-        return max(0.0, min(1.0, probability)), prior_total, prior_same
+        probability = self._calibrate(float(self.model.predict_proba(features)[0, 1]))
+        return probability, prior_total, prior_same
 
     def _cell(self, lat: float, lon: float):
         try:
