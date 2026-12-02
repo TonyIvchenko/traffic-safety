@@ -840,6 +840,7 @@ returns a `422` naming them rather than dumping an unbounded response.
 | `POST /v1/validation/data` | Validate records against a dataset schema — reports missing/type/range/allowed-value/duplicate/non-finite issues before you drop a file in |
 | `GET /v1/model/report` | Model calibration & backtest (Brier score, reliability bins, expected calibration error) |
 | `GET /v1/model/card` | Model card (Mitchell et al. 2019): model details, intended & out-of-scope use, metrics, data, ethics, caveats |
+| `GET /v1/vru/card` | Model card for the pedestrian/cyclist (VRU) layer — same transparency document, scoped to that model |
 
 ```bash
 # Vet a replacement facilities file before deploying it

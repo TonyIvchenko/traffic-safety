@@ -53,6 +53,37 @@ def test_vru_point_validates_coordinates():
     assert client.get("/v1/vru/point?lat=34&lon=-118&hour=99").status_code == 422
 
 
+def test_vru_card_endpoint_contract():
+    # Tolerant of the VRU bundle being absent (CI): editorial sections always
+    # render; the real provenance only surfaces when the bundle is installed.
+    client = TestClient(MODULE.api)
+    resp = client.get("/v1/vru/card")
+    assert resp.status_code == 200
+    assert "max-age" in resp.headers.get("cache-control", "")
+    card = resp.json()
+
+    assert card["framework"] == "model_cards_mitchell_2019"
+    details = card["model_details"]
+    assert "VRU" in details["name"]
+    assert details["target"] == "pedestrian_or_cyclist_crash"
+    # The VRU card carries its own baked-in calibration descriptor.
+    pc = details["probability_calibration"]
+    assert set(pc) == {"calibrated", "method", "label"}
+    assert isinstance(pc["calibrated"], bool)
+    # Editorial sections and a VRU-specific caveat always render.
+    assert card["intended_use"]["out_of_scope_uses"]
+    assert any(
+        "pedestrian" in c.lower() or "cyclist" in c.lower()
+        for c in card["caveats_and_recommendations"]
+    )
+    # Climatological-only layer: no live inference sources.
+    assert card["evaluation_data"]["live_inference_sources"] == []
+
+    if details["ready"]:
+        assert details["type"]
+        assert card["metrics"]["performance"].get("roc_auc") is not None
+
+
 def test_meta_documents_vru_layer():
     client = TestClient(MODULE.api)
     vru = client.get("/v1/meta").json()["vru"]
@@ -60,6 +91,7 @@ def test_meta_documents_vru_layer():
     assert vru["target"] == "pedestrian_or_cyclist_crash"
     assert "/v1/vru/point" in vru["endpoints"]
     assert "/v1/vru/point/weekly" in vru["endpoints"]
+    assert "/v1/vru/card" in vru["endpoints"]
     # The VRU layer advertises whether its probabilities are recalibrated. The
     # shipped bundle (vru-0.1.0) carries no calibrator, so it reports raw.
     pc = vru["probability_calibration"]

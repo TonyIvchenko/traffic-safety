@@ -1283,11 +1283,12 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "model_version": deps.vru_provider().model_version,
                 "target": deps.vru_provider().target,
                 "probability_calibration": deps.vru_provider().calibration,
-                "endpoints": ["/v1/vru/point", "/v1/vru/point/weekly"],
+                "endpoints": ["/v1/vru/point", "/v1/vru/point/weekly", "/v1/vru/card"],
                 "note": (
                     "Pedestrian/cyclist crash-risk layer from FARS VRU-only history, "
                     "served alongside the all-crash model. Climatological; when the VRU "
-                    "model is not installed the endpoints answer out-of-coverage (risk 0)."
+                    "model is not installed the endpoints answer out-of-coverage (risk 0). "
+                    "/v1/vru/card is this layer's own model card."
                 ),
             },
             "exposure": {
@@ -1365,6 +1366,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         response.headers["Cache-Control"] = "public, max-age=300"
         return model_card.build_model_card(
             service_name=deps.service_name,
+            target="all reported motor-vehicle crashes",
             model_version=deps.model_version,
             model_ready=deps.model_ready,
             metadata=deps.model_card_metadata,
@@ -2513,6 +2515,38 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "Out-of-coverage points return an all-zero profile.",
             ],
         }
+
+    @router.get(
+        "/vru/card",
+        summary="VRU model card (transparency: details, use, metrics, caveats)",
+    )
+    def vru_model_card(response: Response) -> dict:
+        response.headers["Cache-Control"] = "public, max-age=300"
+        layer = deps.vru_provider()
+        return model_card.build_model_card(
+            service_name=deps.service_name,
+            model_name=f"{deps.service_name} pedestrian & cyclist (VRU) model",
+            target=layer.target,
+            model_version=layer.model_version,
+            model_ready=layer.ready,
+            metadata=layer.card_metadata(),
+            metrics=layer.bundle.get("metrics"),
+            report={},  # the /v1/model/report backtest is the all-crash model's
+            risk_thresholds=_effective_thresholds(layer.bundle.get("risk_quantiles")),
+            coverage=layer.coverage,
+            frame_count=len(deps.frame_labels),
+            caveats=[
+                "Pedestrian/cyclist crash risk from FARS VRU-only history, separate "
+                "from the all-crash model.",
+                "Absolute VRU scores are small; read them relative to a location's own "
+                "weekly normal (the /alerts page and VRU watches do this).",
+                "Climatological only — the VRU layer has no live-weather path yet.",
+            ],
+            data_sources={
+                "training": source_catalog.resolve_sources(["fars", "noaa_ncei"]),
+                "live": [],
+            },
+        )
 
     @router.get(
         "/emergency/nearest-facility",

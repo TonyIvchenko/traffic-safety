@@ -70,6 +70,39 @@ class VRULayer:
             "method": method,
         }
 
+    @property
+    def coverage(self) -> dict:
+        """Geographic bounding box of the VRU candidate cells; empty if absent."""
+        lats = self.bundle.get("candidate_lats")
+        lons = self.bundle.get("candidate_lons")
+        try:
+            if lats is None or lons is None or len(lats) == 0 or len(lons) == 0:
+                return {}
+            return {
+                "lat_min": float(np.min(lats)),
+                "lat_max": float(np.max(lats)),
+                "lon_min": float(np.min(lons)),
+                "lon_max": float(np.max(lons)),
+            }
+        except (TypeError, ValueError):
+            return {}
+
+    def card_metadata(self) -> dict:
+        """Model-card metadata for the VRU bundle (mirrors main.py's for the all-crash model)."""
+        feature_names = list(self.bundle.get("feature_names", []) or [])
+        return {
+            "model_type": type(self.model).__name__ if self.model is not None else None,
+            "resolution": self.bundle.get("resolution"),
+            "feature_names": feature_names,
+            "weather_feature_names": list(self.bundle.get("weather_feature_names", []) or []),
+            "n_features": len(feature_names) or None,
+            "train_years": list(self.bundle.get("train_years", []) or []),
+            "eval_years": list(self.bundle.get("eval_years", []) or []),
+            "negative_sampling_ratio": self.bundle.get("negative_ratio"),
+            "spatial_cells": len(self.bundle.get("candidate_cells", []) or []) or None,
+            "calibrator_method": self.calibration["method"],
+        }
+
     def _array(self, key: str, dtype) -> np.ndarray:
         return np.asarray(self.bundle[key], dtype=dtype)
 

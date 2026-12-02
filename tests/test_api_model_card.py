@@ -37,6 +37,7 @@ def test_model_card_endpoint_contract():
     ):
         assert section in card
     assert isinstance(card["model_details"]["features"], dict)
+    assert card["model_details"]["target"] == "all reported motor-vehicle crashes"
     assert card["intended_use"]["out_of_scope_uses"]
 
     # The baked-in probability-calibration descriptor is always present; the

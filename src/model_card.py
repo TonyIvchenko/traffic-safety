@@ -207,6 +207,8 @@ def build_model_card(
     service_name: str = "Road Risk Monitor",
     model_version: str,
     model_ready: bool,
+    model_name: str | None = None,
+    target: str | None = None,
     metadata: dict | None = None,
     metrics: dict | None = None,
     report: dict | None = None,
@@ -240,11 +242,12 @@ def build_model_card(
         "framework_citation": CITATION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_details": {
-            "name": f"{service_name} crash-risk model",
+            "name": model_name or f"{service_name} crash-risk model",
             "version": _clean_str(model_version),
             "ready": bool(model_ready),
             "type": _clean_str(metadata.get("model_type")),
             "objective": "binary_classification_crash_hour_probability",
+            "target": _clean_str(target),
             "developer": service_name,
             "license": license_name,
             "spatial_unit": {

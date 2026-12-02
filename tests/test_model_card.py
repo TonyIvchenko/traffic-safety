@@ -192,6 +192,21 @@ def test_card_identity_calibrator_is_not_calibrated():
     assert pc["label"] == "none (raw probabilities)"
 
 
+def test_card_accepts_model_name_and_target():
+    card = _card(
+        model_name="Road Risk Monitor pedestrian & cyclist (VRU) model",
+        target="pedestrian_or_cyclist_crash",
+    )
+    assert card["model_details"]["name"] == "Road Risk Monitor pedestrian & cyclist (VRU) model"
+    assert card["model_details"]["target"] == "pedestrian_or_cyclist_crash"
+
+
+def test_card_default_name_and_null_target():
+    card = _card()  # no model_name / target supplied
+    assert card["model_details"]["name"] == "Road Risk Monitor crash-risk model"
+    assert card["model_details"]["target"] is None
+
+
 def test_card_degrades_when_everything_missing():
     card = model_card.build_model_card(model_version="missing", model_ready=False)
     assert card["model_details"]["ready"] is False
