@@ -166,6 +166,9 @@
       console.error("model-card: bad config", err);
     }
     const api = (cfg.api_base || "/v1").replace(/\/$/, "");
+    // Which model card to render. Defaults to the all-crash card; the VRU card
+    // page passes card_path "/vru/card" so this one controller serves both.
+    const cardPath = `/${String(cfg.card_path || "/model/card").replace(/^\/+/, "")}`;
 
     const statusNode = root.querySelector("#card-status");
     const setStatus = (msg, isError) => {
@@ -185,7 +188,7 @@
     setStatus("Loading model card…");
     let card;
     try {
-      const resp = await fetch(`${api}/model/card`, { headers: { Accept: "application/json" } });
+      const resp = await fetch(`${api}${cardPath}`, { headers: { Accept: "application/json" } });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       card = await resp.json();
     } catch (err) {
@@ -351,7 +354,7 @@
     // Footer.
     const generated = card.generated_at ? String(card.generated_at).slice(0, 10) : "";
     const parts = [];
-    parts.push(`Rendered live from <a href="${esc(api)}/model/card">${esc(api)}/model/card</a>`);
+    parts.push(`Rendered live from <a href="${esc(api)}${esc(cardPath)}">${esc(api)}${esc(cardPath)}</a>`);
     if (generated) parts.push(`generated ${esc(generated)}`);
     if (card.framework_citation) parts.push(esc(card.framework_citation));
     fill("#card-footer", parts.join(" &middot; "));

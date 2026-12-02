@@ -849,6 +849,7 @@ def _developers_page_content() -> str:
           <li><a href="/v1/openapi.json">OpenAPI schema</a></li>
           <li><a href="/v1/meta">Capabilities &amp; discovery (<code>/v1/meta</code>)</a></li>
           <li><a href="/model-card">Model card &mdash; how the model works and its limits</a></li>
+          <li><a href="/vru-card">VRU model card &mdash; the pedestrian/cyclist layer</a></li>
         </ul>
       </section>
     </div>
@@ -879,6 +880,10 @@ def _model_card_page_content() -> str:
           what is serving your requests.
         </p>
         <p id="card-subtitle" class="card-subtitle"></p>
+        <p class="card-fineprint">
+          This service also serves a pedestrian &amp; cyclist (VRU) model &mdash;
+          see its <a href="/vru-card">VRU model card</a>.
+        </p>
       </header>
 
       <div id="card-status" class="card-status" role="status"></div>
@@ -944,6 +949,98 @@ def _model_card_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Model card",
         content=_model_card_page_content(),
+        extra_head=f'<link rel="stylesheet" href="{MODEL_CARD_ASSET_HREFS["css"]}">',
+        extra_script=f'<script src="{MODEL_CARD_ASSET_HREFS["js"]}" defer></script>',
+    )
+
+
+def _vru_card_page_content() -> str:
+    # Reuses the model-card controller/stylesheet; card_path points it at the VRU
+    # card JSON instead of the all-crash card. Section IDs match model-card.js.
+    config_blob = html.escape(
+        json.dumps({"api_base": "/v1", "card_path": "/vru/card"}), quote=True
+    )
+    return f"""
+    <div id="card-shell" class="card-shell" data-config="{config_blob}">
+      {_site_nav("model-card")}
+      <header class="card-hero">
+        <h2>VRU model card</h2>
+        <p>
+          How the pedestrian &amp; cyclist (VRU) risk model &mdash; a separate layer
+          from the all-crash model &mdash; was built, what it is and is not meant for,
+          how well it performs, and the judgement calls behind it. Rendered live from
+          the deployed VRU model (<a href="/v1/vru/card">/v1/vru/card</a>).
+        </p>
+        <p id="card-subtitle" class="card-subtitle"></p>
+        <p class="card-fineprint">
+          Looking for the all-crash model? See the main
+          <a href="/model-card">model card</a>.
+        </p>
+      </header>
+
+      <div id="card-status" class="card-status" role="status"></div>
+
+      <section class="card-section" aria-label="Model details">
+        <h3>Model details</h3>
+        <dl id="card-details" class="card-dl"></dl>
+      </section>
+
+      <section class="card-section" aria-label="Performance">
+        <h3>Performance</h3>
+        <div id="card-metrics" class="card-metrics"></div>
+        <div id="card-thresholds" class="card-thresholds"></div>
+        <p class="card-fineprint" id="card-metrics-note"></p>
+      </section>
+
+      <section class="card-section" aria-label="Calibration">
+        <h3>Calibration</h3>
+        <p class="card-fineprint" id="card-calibration-note"></p>
+        <div id="card-calibration" class="card-calibration"></div>
+      </section>
+
+      <section class="card-section card-use" aria-label="Intended use">
+        <h3>Intended use</h3>
+        <div class="card-use-grid">
+          <div>
+            <h4>Primary uses</h4>
+            <ul id="card-uses"></ul>
+          </div>
+          <div>
+            <h4>Primary users</h4>
+            <ul id="card-users"></ul>
+          </div>
+          <div>
+            <h4 class="card-out">Out of scope</h4>
+            <ul id="card-out-of-scope"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="card-section" aria-label="Training &amp; evaluation data">
+        <h3>Training &amp; evaluation data</h3>
+        <dl id="card-data" class="card-dl"></dl>
+        <ul id="card-sources" class="card-sources"></ul>
+      </section>
+
+      <section class="card-section" aria-label="Ethical considerations">
+        <h3>Ethical considerations</h3>
+        <ul id="card-ethics" class="card-list"></ul>
+      </section>
+
+      <section class="card-section" aria-label="Caveats &amp; recommendations">
+        <h3>Caveats &amp; recommendations</h3>
+        <ul id="card-caveats" class="card-list"></ul>
+      </section>
+
+      <footer id="card-footer" class="card-footer"></footer>
+    </div>
+    """
+
+
+def _vru_card_page_html() -> str:
+    return _document_html(
+        title="Road Risk Monitor | VRU model card",
+        content=_vru_card_page_content(),
         extra_head=f'<link rel="stylesheet" href="{MODEL_CARD_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{MODEL_CARD_ASSET_HREFS["js"]}" defer></script>',
     )
@@ -1782,6 +1879,11 @@ def developers_page() -> HTMLResponse:
 @api.get("/model-card", response_class=HTMLResponse)
 def model_card_page() -> HTMLResponse:
     return HTMLResponse(_model_card_page_html())
+
+
+@api.get("/vru-card", response_class=HTMLResponse)
+def vru_card_page() -> HTMLResponse:
+    return HTMLResponse(_vru_card_page_html())
 
 
 @api.get("/about", response_class=HTMLResponse)

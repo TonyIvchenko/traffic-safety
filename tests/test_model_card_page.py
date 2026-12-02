@@ -36,6 +36,8 @@ def test_model_card_page_renders_shell_and_assets():
     assert "model-card.js" in body
     # It points at the JSON resource it renders.
     assert 'href="/v1/model/card"' in body
+    # It cross-links to the pedestrian/cyclist (VRU) model card.
+    assert 'href="/vru-card"' in body
 
 
 def test_model_card_nav_link_present_on_other_pages():
@@ -62,3 +64,5 @@ def test_model_card_static_assets_are_served():
     assert "reliability_curve" in js.text  # it renders the calibration curve
     # It surfaces the bundle's baked-in probability calibration in the details list.
     assert "probability_calibration" in js.text
+    # The controller is parametrized so the same file can render the VRU card too.
+    assert "card_path" in js.text
