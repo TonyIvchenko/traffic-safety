@@ -232,7 +232,9 @@ def test_v1_meta_describes_datasets_and_validation():
     profile = meta["profile"]
     assert "/v1/profile/point" in profile["endpoints"]
     assert "/v1/profile/route" in profile["endpoints"]
-    assert set(profile["joins"]) == {"advisory", "equity", "countermeasure", "nearest_facility"}
+    assert set(profile["joins"]) == {
+        "advisory", "vru", "equity", "countermeasure", "nearest_facility"
+    }
 
 
 def test_v1_point_climatology():
@@ -364,6 +366,13 @@ def test_v1_profile_point():
     facility = payload["nearest_facility"]
     assert facility is not None and "distance_km" in facility
     assert "countermeasure" in payload  # null without HIN data loaded
+    # The VRU (pedestrian/cyclist) layer is joined in, read relative to its own
+    # weekly normal. The block renders even without the VRU bundle (in_coverage False).
+    vru = payload["vru"]
+    assert isinstance(vru["in_coverage"], bool)
+    assert 0.0 <= vru["risk_score"] <= 1.0
+    assert vru["target"] == "pedestrian_or_cyclist_crash"
+    assert vru["advisory"]["level"] in {"Low", "Moderate", "Elevated", "High", "Extreme"}
     assert payload["caveats"]
 
 

@@ -1344,13 +1344,14 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             "profile": {
                 "enabled": True,
                 "endpoints": ["/v1/profile/point", "/v1/profile/route"],
-                "joins": ["advisory", "equity", "countermeasure", "nearest_facility"],
+                "joins": ["advisory", "vru", "equity", "countermeasure", "nearest_facility"],
                 "note": (
-                    "One call joining the relative risk advisory, tract equity, the nearest "
-                    "High Injury Network corridor + its treatment, and the nearest facility "
-                    "for a location; /v1/profile/route extends this along a drive (route risk "
-                    "summary, corridor equity rollup, facilities at the trip ends). Fields are "
-                    "null when a dataset is not loaded."
+                    "One call joining the relative risk advisory, the pedestrian/cyclist "
+                    "(VRU) reading (relative to the point's own VRU weekly normal), tract "
+                    "equity, the nearest High Injury Network corridor + its treatment, and "
+                    "the nearest facility for a location; /v1/profile/route extends this along "
+                    "a drive (route risk summary, corridor equity rollup, facilities at the "
+                    "trip ends). Fields are null when a dataset is not loaded."
                 ),
             },
             "docs_url": "/v1/docs",
@@ -2243,6 +2244,24 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         nearby = deps.facility_provider().nearest(lat, lon, k=1)
         nearest_facility = nearby[0] if nearby else None
 
+        # Pedestrian/cyclist (VRU) reading, relative to this point's own VRU weekly
+        # normal. Absolute VRU probabilities are not a calibrated base rate (negative
+        # sampling) and are not comparable to the all-crash score, so (as on the alerts
+        # page and in VRU watches) the relative level is the meaningful one. Out-of-
+        # coverage points give an all-zero profile, which degrades to a "low" reading.
+        vru_layer = deps.vru_provider()
+        vru_profile = vru_layer.weekly_profile(lat, lon, month=month)
+        vru_value = vru_profile[frame_idx] if 0 <= frame_idx < len(vru_profile) else 0.0
+        vru_advisory = advisory.relative_advisory(float(vru_value), vru_profile)
+        vru_advisory["message"] = advisory_messages.compose(vru_advisory, frame_idx=frame_idx)
+        vru_block = {
+            "in_coverage": any(sample > 0.0 for sample in vru_profile),
+            "risk_score": round(float(vru_value), 6),
+            "target": vru_layer.target,
+            "model_version": vru_layer.model_version,
+            "advisory": vru_advisory,
+        }
+
         return {
             "lat": float(lat),
             "lon": float(lon),
@@ -2250,6 +2269,7 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             "frame_label": frame_label,
             "risk_score": advisory_block["risk_score"],
             "advisory": advisory_block,
+            "vru": vru_block,
             "equity": deps.equity_provider(lat, lon),
             "countermeasure": countermeasure,
             "nearest_facility": nearest_facility,
@@ -2257,6 +2277,10 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                 "A screening profile joining climatological risk, tract-level equity, "
                 "the nearest mapped HIN corridor, and the nearest facility; not a "
                 "site-specific assessment.",
+                "The pedestrian/cyclist (VRU) reading is climatological; read its "
+                "relative level (vs this point's own VRU weekly normal), as absolute VRU "
+                "scores are not a calibrated base rate and are not comparable to the "
+                "all-crash risk score.",
                 "Countermeasure and facility coverage depend on the loaded datasets; "
                 "fields are null when nothing is in range.",
             ],
