@@ -1527,6 +1527,13 @@ api = FastAPI(
         "See /v1/docs for the interactive reference."
     ),
     openapi_tags=[{"name": "v1", "description": "Public, versioned road-risk endpoints."}],
+    # The whole public contract is namespaced under /v1 (see /v1/meta docs_url, the
+    # README, and the developer portal). Serve the schema and interactive docs there
+    # too, so the advertised /v1/docs, /v1/redoc, and /v1/openapi.json actually resolve
+    # instead of sitting at the framework-default root paths.
+    openapi_url="/v1/openapi.json",
+    docs_url="/v1/docs",
+    redoc_url="/v1/redoc",
 )
 api.add_middleware(GZipMiddleware, minimum_size=1024)
 api.mount(STATIC_URL, StaticFiles(directory=str(STATIC_DIR)), name="traffic-safety-static")

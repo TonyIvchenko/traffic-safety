@@ -966,7 +966,7 @@ def test_v1_route_without_glare_datetime_has_no_glare_fields():
 
 def test_v1_openapi_lists_v1_paths():
     client = TestClient(MODULE.api)
-    paths = client.get("/openapi.json").json()["paths"]
+    paths = client.get("/v1/openapi.json").json()["paths"]
     assert "/v1/risk/point" in paths
     assert "/v1/risk/point/weekly" in paths
     assert "/v1/risk/route" in paths
@@ -976,6 +976,20 @@ def test_v1_openapi_lists_v1_paths():
     assert "/v1/heatmap" in paths
     assert "/v1/meta" in paths
     assert "/v1/health" in paths
+
+
+def test_v1_docs_served_under_v1():
+    # The schema and interactive docs are advertised under /v1 (meta.docs_url, the
+    # developer portal, the README), so the /v1 URLs must resolve.
+    client = TestClient(MODULE.api)
+    assert client.get("/v1/openapi.json").status_code == 200
+    assert client.get("/v1/docs").status_code == 200
+    assert client.get("/v1/redoc").status_code == 200
+    # meta advertises exactly this path for the interactive reference.
+    assert client.get("/v1/meta").json()["docs_url"] == "/v1/docs"
+    # The framework-default root paths no longer serve docs (contract is /v1-only).
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
 
 
 def test_v1_weekly_profile():
