@@ -134,6 +134,28 @@ def test_document_html_includes_google_analytics_when_configured(monkeypatch):
     assert "gtag('config', 'G-R8ESFCMRPB');" in html
 
 
+def test_document_html_has_social_sharing_meta():
+    # Shared advisory/alert links should preview richly (title + description) when
+    # pasted into Messages, Slack, or social — not render as a bare URL.
+    html = MODULE._document_html(title="Road Risk Monitor | Developers", content="<p>ok</p>")
+
+    assert '<meta property="og:type" content="website">' in html
+    assert '<meta property="og:site_name" content="Road Risk Monitor">' in html
+    # The preview title is the page's own title, so each page previews distinctly.
+    assert '<meta property="og:title" content="Road Risk Monitor | Developers">' in html
+    assert '<meta name="twitter:card" content="summary">' in html
+    assert '<meta name="twitter:title" content="Road Risk Monitor | Developers">' in html
+    # og/twitter descriptions reuse the one site description meta (no drift).
+    assert html.count(MODULE.SITE_DESCRIPTION) == 3
+
+
+def test_document_html_escapes_social_title():
+    html = MODULE._document_html(title='A & B "quoted"', content="<p>ok</p>")
+
+    assert 'content="A &amp; B &quot;quoted&quot;"' in html
+    assert "A & B" not in html.split("<body>")[0]  # no unescaped title in <head>
+
+
 def test_bootstrap_loader_looks_for_local_map_script():
     assert "bootstrapTrafficSafetyMap" in MODULE._map_bootstrap_js()
 

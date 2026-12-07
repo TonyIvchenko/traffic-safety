@@ -40,6 +40,14 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
 SMTP_FROM = os.getenv("SMTP_FROM", SMTP_USERNAME or CONTACT_EMAIL or "no-reply@roadriskmonitor.local").strip()
 SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "1").strip().lower() not in {"0", "false", "no", "off"}
 
+# Public brand shown in the site chrome and page titles (distinct from SERVICE_NAME,
+# which names the API/model). Used for the social-sharing site name too.
+SITE_BRAND = "Road Risk Monitor"
+SITE_DESCRIPTION = (
+    "Road Risk Monitor turns incident history, road geometry, and live weather "
+    "into a nationwide operational road-safety forecast."
+)
+
 SRC_DIR = Path(__file__).resolve().parent
 REPO_DIR = SRC_DIR.parent
 if str(SRC_DIR) not in sys.path:
@@ -473,13 +481,23 @@ def _document_html(
       gtag('js', new Date());
       gtag('config', '{analytics_id}');
     </script>"""
+    esc_title = html.escape(title, quote=True)
+    esc_description = html.escape(SITE_DESCRIPTION, quote=True)
+    esc_brand = html.escape(SITE_BRAND, quote=True)
     return f"""<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{html.escape(title)}</title>
-    <meta name="description" content="Road Risk Monitor turns incident history, road geometry, and live weather into a nationwide operational road-safety forecast.">
+    <title>{esc_title}</title>
+    <meta name="description" content="{esc_description}">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{esc_brand}">
+    <meta property="og:title" content="{esc_title}">
+    <meta property="og:description" content="{esc_description}">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="{esc_title}">
+    <meta name="twitter:description" content="{esc_description}">
     <link rel="stylesheet" href="{MAP_ASSET_HREFS['css']}">
     {extra_head}
     {analytics_script_tag}
