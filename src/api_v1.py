@@ -1065,7 +1065,11 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     for name, spec in (deps.api_key_tiers or {}).items()
                 ],
                 "self_endpoint": "/v1/keys/me",
-                "admin_endpoints": ["/v1/keys", "/v1/keys/{id}"],
+                "admin_endpoints": [
+                    "/v1/keys",
+                    "/v1/keys/{id}",
+                    "/v1/keys/{id}/revoke",
+                ],
                 "note": (
                     "Optional API keys with per-tier rate limits and daily quotas. "
                     "Disabled by default (anonymous access, IP rate limiting). When "
@@ -1073,6 +1077,38 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     "Bearer) to get your tier's limits; GET /v1/keys/me reports your tier "
                     "and usage. Keys are minted by an operator (admin-token-gated) and "
                     "shown only once. Usage is metered per server instance."
+                ),
+            },
+            "risk": {
+                "enabled": deps.model_ready,
+                "endpoints": [
+                    "/v1/risk/point",
+                    "/v1/risk/point/weekly",
+                    "/v1/risk/route",
+                    "/v1/risk/route/compare",
+                    "/v1/risk/area",
+                    "/v1/hotspots",
+                    "/v1/heatmap",
+                    "/v1/hazards/sun-glare",
+                ],
+                "formats": ["json", "geojson"],
+                "context_overlay": {
+                    "supported_endpoints": [
+                        "/v1/risk/point",
+                        "/v1/risk/route",
+                        "/v1/risk/route/compare",
+                    ],
+                    "factors": ["work_zone", "traffic_speed"],
+                },
+                "note": (
+                    "Core crash-risk scoring from the model: a single point, its "
+                    "168-hour weekly climatology, a driving route and route "
+                    "comparison, a map-area scan, ranked hotspots, a heatmap grid, "
+                    "and a sun-glare hazard check. Climatological by default; name a "
+                    "live weather provider for current conditions. Pass "
+                    "context=true on the point/route endpoints to layer the "
+                    "work-zone x traffic-speed hazard screening overlay. Scoring "
+                    "requires the model to be loaded (see model_ready)."
                 ),
             },
             "watches": {

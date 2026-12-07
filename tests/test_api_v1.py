@@ -992,6 +992,39 @@ def test_v1_docs_served_under_v1():
     assert client.get("/docs").status_code == 404
 
 
+def test_v1_meta_advertises_core_risk_endpoints():
+    # /v1/meta is the discovery endpoint; the flagship risk-scoring surface must be
+    # listed as its own capability block, not only mentioned in prose.
+    client = TestClient(MODULE.api)
+    meta = client.get("/v1/meta").json()
+    risk = meta["risk"]
+    assert isinstance(risk["enabled"], bool)
+    for path in (
+        "/v1/risk/point",
+        "/v1/risk/point/weekly",
+        "/v1/risk/route",
+        "/v1/risk/route/compare",
+        "/v1/risk/area",
+        "/v1/hotspots",
+        "/v1/heatmap",
+        "/v1/hazards/sun-glare",
+    ):
+        assert path in risk["endpoints"], path
+    # Every real /v1 endpoint the schema exposes is discoverable somewhere in /v1/meta
+    # (verbatim or with its {param} segment), except the self/liveness routes.
+    import json as _json
+    import re as _re
+
+    blob = _json.dumps(meta)
+    spec = client.get("/v1/openapi.json").json()
+    allowed_absent = {"/v1/meta", "/v1/health"}
+    for path in spec["paths"]:
+        if not path.startswith("/v1") or path in allowed_absent:
+            continue
+        norm = _re.sub(r"\{[^}]+\}", "{id}", path)
+        assert path in blob or norm in blob, f"{path} not advertised in /v1/meta"
+
+
 def test_v1_weekly_profile():
     client = TestClient(MODULE.api)
     response = client.get("/v1/risk/point/weekly?lat=34.0522&lon=-118.2437&month=9")
