@@ -205,6 +205,11 @@ export TRAFFIC_SAFETY_API_KEY_DB=/data/api_keys.sqlite3
 # CORS for browser clients (comma-separated origins; default "*")
 export TRAFFIC_SAFETY_CORS_ORIGINS="*"
 
+# Public origin of this deployment. When set, the citizen-facing pages emit a
+# canonical link and og:url so shared links preview and canonicalize correctly;
+# left unset, neither is emitted (a canonical URL must be absolute and trusted).
+export SITE_PUBLIC_URL=https://roadriskmonitor.example
+
 # Precompute per-region weekly profiles at startup so the first national advisory
 # / readiness request skips the ~3 s cold-start (off by default)
 export TRAFFIC_SAFETY_WARM_ON_START=1

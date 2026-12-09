@@ -149,6 +149,23 @@ def test_document_html_has_social_sharing_meta():
     assert html.count(MODULE.SITE_DESCRIPTION) == 3
 
 
+def test_document_html_canonical_url_when_public_origin_configured(monkeypatch):
+    monkeypatch.setattr(MODULE, "SITE_PUBLIC_URL", "https://roadriskmonitor.example")
+
+    html = MODULE._document_html(title="T", content="<p>ok</p>", path="/alerts")
+
+    assert '<link rel="canonical" href="https://roadriskmonitor.example/alerts">' in html
+    assert '<meta property="og:url" content="https://roadriskmonitor.example/alerts">' in html
+
+
+def test_document_html_omits_canonical_when_unconfigured():
+    # Default deployment has no public origin set: never emit a guessed canonical/og:url.
+    html = MODULE._document_html(title="T", content="<p>ok</p>", path="/alerts")
+
+    assert "rel=\"canonical\"" not in html
+    assert "og:url" not in html
+
+
 def test_document_html_escapes_social_title():
     html = MODULE._document_html(title='A & B "quoted"', content="<p>ok</p>")
 

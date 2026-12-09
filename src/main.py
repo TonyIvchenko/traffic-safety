@@ -47,6 +47,10 @@ SITE_DESCRIPTION = (
     "Road Risk Monitor turns incident history, road geometry, and live weather "
     "into a nationwide operational road-safety forecast."
 )
+# Absolute public origin (e.g. https://roadriskmonitor.example). When set, pages emit
+# a canonical link and og:url; left empty we emit neither, since a canonical/share URL
+# must be absolute and trustworthy (don't guess it from the request behind a proxy).
+SITE_PUBLIC_URL = os.getenv("SITE_PUBLIC_URL", "").strip().rstrip("/")
 
 SRC_DIR = Path(__file__).resolve().parent
 REPO_DIR = SRC_DIR.parent
@@ -463,6 +467,7 @@ def _document_html(
     *,
     title: str,
     content: str,
+    path: str = "",
     include_map_assets: bool = False,
     extra_script: str = "",
     extra_head: str = "",
@@ -484,6 +489,13 @@ def _document_html(
     esc_title = html.escape(title, quote=True)
     esc_description = html.escape(SITE_DESCRIPTION, quote=True)
     esc_brand = html.escape(SITE_BRAND, quote=True)
+    canonical_tags = ""
+    if SITE_PUBLIC_URL and path:
+        canonical_url = html.escape(f"{SITE_PUBLIC_URL}{path}", quote=True)
+        canonical_tags = (
+            f'\n    <link rel="canonical" href="{canonical_url}">'
+            f'\n    <meta property="og:url" content="{canonical_url}">'
+        )
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -497,7 +509,7 @@ def _document_html(
     <meta property="og:description" content="{esc_description}">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="{esc_title}">
-    <meta name="twitter:description" content="{esc_description}">
+    <meta name="twitter:description" content="{esc_description}">{canonical_tags}
     <link rel="stylesheet" href="{MAP_ASSET_HREFS['css']}">
     {extra_head}
     {analytics_script_tag}
@@ -630,6 +642,7 @@ def _map_page_content() -> str:
 def _page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Map",
+        path="/map",
         content=_map_page_content(),
         include_map_assets=True,
     )
@@ -729,6 +742,7 @@ def _alerts_page_content() -> str:
 def _alerts_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Advisory & Alerts",
+        path="/alerts",
         content=_alerts_page_content(),
         extra_head=f'<link rel="stylesheet" href="{ALERTS_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{ALERTS_ASSET_HREFS["js"]}" defer></script>',
@@ -788,6 +802,7 @@ def _impact_page_content() -> str:
 def _impact_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Impact",
+        path="/impact",
         content=_impact_page_content(),
         extra_head=f'<link rel="stylesheet" href="{IMPACT_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{IMPACT_ASSET_HREFS["js"]}" defer></script>',
@@ -877,6 +892,7 @@ def _developers_page_content() -> str:
 def _developers_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Developers",
+        path="/developers",
         content=_developers_page_content(),
         extra_head=f'<link rel="stylesheet" href="{DEVELOPERS_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{DEVELOPERS_ASSET_HREFS["js"]}" defer></script>',
@@ -966,6 +982,7 @@ def _model_card_page_content() -> str:
 def _model_card_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | Model card",
+        path="/model-card",
         content=_model_card_page_content(),
         extra_head=f'<link rel="stylesheet" href="{MODEL_CARD_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{MODEL_CARD_ASSET_HREFS["js"]}" defer></script>',
@@ -1058,6 +1075,7 @@ def _vru_card_page_content() -> str:
 def _vru_card_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | VRU model card",
+        path="/vru-card",
         content=_vru_card_page_content(),
         extra_head=f'<link rel="stylesheet" href="{MODEL_CARD_ASSET_HREFS["css"]}">',
         extra_script=f'<script src="{MODEL_CARD_ASSET_HREFS["js"]}" defer></script>',
@@ -1067,6 +1085,7 @@ def _vru_card_page_html() -> str:
 def _about_page_html() -> str:
     return _document_html(
         title="Road Risk Monitor | About",
+        path="/about",
         content=f"""
         <div class="site-shell">
           {_site_nav("about")}
@@ -1362,6 +1381,7 @@ def _contact_page_html() -> str:
     )
     return _document_html(
         title="Road Risk Monitor | Contact",
+        path="/contact",
         content=f"""
         <div class="site-shell">
           {_site_nav("contact")}
