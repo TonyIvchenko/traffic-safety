@@ -166,6 +166,52 @@ def test_document_html_omits_canonical_when_unconfigured():
     assert "og:url" not in html
 
 
+def test_robots_txt_served():
+    client = TestClient(MODULE.api)
+    resp = client.get("/robots.txt")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/plain")
+    assert "User-agent: *" in resp.text
+    assert "Allow: /" in resp.text
+    # No public origin configured by default, so no sitemap pointer.
+    assert "Sitemap:" not in resp.text
+
+
+def test_robots_txt_points_at_sitemap_when_public_origin_configured(monkeypatch):
+    monkeypatch.setattr(MODULE, "SITE_PUBLIC_URL", "https://roadriskmonitor.example")
+    client = TestClient(MODULE.api)
+
+    assert "Sitemap: https://roadriskmonitor.example/sitemap.xml" in client.get("/robots.txt").text
+
+
+def test_sitemap_404_when_unconfigured():
+    client = TestClient(MODULE.api)
+    assert client.get("/sitemap.xml").status_code == 404
+
+
+def test_sitemap_lists_public_pages_when_configured(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    monkeypatch.setattr(MODULE, "SITE_PUBLIC_URL", "https://roadriskmonitor.example")
+    client = TestClient(MODULE.api)
+    resp = client.get("/sitemap.xml")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/xml")
+    root = ET.fromstring(resp.text)  # must be well-formed XML
+    ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+    locs = [el.text for el in root.iter(f"{ns}loc")]
+    assert locs == [f"https://roadriskmonitor.example{p}" for p in MODULE.PUBLIC_PAGE_PATHS]
+
+
+def test_public_page_paths_all_resolve():
+    # Guards drift between the sitemap list and the actual page routes.
+    client = TestClient(MODULE.api)
+    for path in MODULE.PUBLIC_PAGE_PATHS:
+        assert client.get(path).status_code == 200, path
+
+
 def test_document_html_escapes_social_title():
     html = MODULE._document_html(title='A & B "quoted"', content="<p>ok</p>")
 

@@ -51,6 +51,18 @@ SITE_DESCRIPTION = (
 # a canonical link and og:url; left empty we emit neither, since a canonical/share URL
 # must be absolute and trustworthy (don't guess it from the request behind a proxy).
 SITE_PUBLIC_URL = os.getenv("SITE_PUBLIC_URL", "").strip().rstrip("/")
+# Canonical, indexable public pages, in sitemap order. The map is served at both "/"
+# and "/map"; "/map" is the canonical path. Kept in step with the routes by a test.
+PUBLIC_PAGE_PATHS = (
+    "/map",
+    "/alerts",
+    "/impact",
+    "/developers",
+    "/model-card",
+    "/vru-card",
+    "/about",
+    "/contact",
+)
 
 SRC_DIR = Path(__file__).resolve().parent
 REPO_DIR = SRC_DIR.parent
@@ -521,6 +533,30 @@ def _document_html(
   </body>
 </html>
 """
+
+
+def _robots_txt() -> str:
+    lines = ["User-agent: *", "Allow: /"]
+    if SITE_PUBLIC_URL:
+        lines.append(f"Sitemap: {SITE_PUBLIC_URL}/sitemap.xml")
+    return "\n".join(lines) + "\n"
+
+
+def _sitemap_xml() -> str | None:
+    # A sitemap must list absolute URLs; without a configured public origin there is
+    # nothing valid to emit, so the route 404s rather than ship relative locs.
+    if not SITE_PUBLIC_URL:
+        return None
+    locs = "".join(
+        f"  <url><loc>{html.escape(f'{SITE_PUBLIC_URL}{path}', quote=True)}</loc></url>\n"
+        for path in PUBLIC_PAGE_PATHS
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{locs}"
+        "</urlset>\n"
+    )
 
 
 def _map_page_content() -> str:
@@ -1939,6 +1975,22 @@ def about_page() -> HTMLResponse:
 @api.get("/contact", response_class=HTMLResponse)
 def contact_page() -> HTMLResponse:
     return HTMLResponse(_contact_page_html())
+
+
+@api.get("/robots.txt", include_in_schema=False)
+def robots_txt() -> Response:
+    return Response(content=_robots_txt(), media_type="text/plain")
+
+
+@api.get("/sitemap.xml", include_in_schema=False)
+def sitemap_xml() -> Response:
+    body = _sitemap_xml()
+    if body is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Sitemap is unavailable until SITE_PUBLIC_URL is configured.",
+        )
+    return Response(content=body, media_type="application/xml")
 
 
 @api.post("/api/contact")
