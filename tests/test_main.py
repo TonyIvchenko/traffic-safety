@@ -166,6 +166,22 @@ def test_document_html_omits_canonical_when_unconfigured():
     assert "og:url" not in html
 
 
+def test_site_nav_marks_active_page_for_assistive_tech():
+    nav = MODULE._site_nav("alerts")
+
+    # The active link carries aria-current="page"; others do not.
+    assert '<a class="site-nav-link active" aria-current="page" href="/alerts">' in nav
+    assert nav.count('aria-current="page"') == 1
+    assert '<a class="site-nav-link" href="/map">' in nav
+
+
+def test_site_nav_unknown_active_key_marks_nothing():
+    # A page that isn't in the nav (e.g. /vru-card uses "model-card") must not crash
+    # or mark a current item when the key matches no link.
+    nav = MODULE._site_nav("nonexistent")
+    assert "aria-current" not in nav
+
+
 def test_favicon_served_as_svg():
     client = TestClient(MODULE.api)
     resp = client.get("/traffic-safety-static/favicon.svg")

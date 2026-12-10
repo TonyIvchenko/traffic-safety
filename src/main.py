@@ -455,9 +455,13 @@ def _site_nav(active_page: str) -> str:
     ]
     items = []
     for page_key, href, label in links:
-        active_class = " active" if active_page == page_key else ""
+        is_active = active_page == page_key
+        active_class = " active" if is_active else ""
+        # Expose the current page to assistive tech, not just via the visual class.
+        current_attr = ' aria-current="page"' if is_active else ""
         items.append(
-            f'<a class="site-nav-link{active_class}" href="{href}">{html.escape(label)}</a>'
+            f'<a class="site-nav-link{active_class}"{current_attr} href="{href}">'
+            f"{html.escape(label)}</a>"
         )
     return f"""
     <div class="site-chrome">
