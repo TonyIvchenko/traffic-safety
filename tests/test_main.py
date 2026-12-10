@@ -166,6 +166,24 @@ def test_document_html_omits_canonical_when_unconfigured():
     assert "og:url" not in html
 
 
+def test_favicon_served_as_svg():
+    client = TestClient(MODULE.api)
+    resp = client.get("/traffic-safety-static/favicon.svg")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/svg+xml")
+    import xml.etree.ElementTree as ET
+
+    assert ET.fromstring(resp.text).tag.endswith("svg")  # well-formed SVG
+
+
+def test_document_html_links_favicon():
+    html = MODULE._document_html(title="T", content="<p>ok</p>")
+
+    assert '<link rel="icon" href="/traffic-safety-static/favicon.svg' in html
+    assert 'type="image/svg+xml">' in html
+
+
 def test_robots_txt_served():
     client = TestClient(MODULE.api)
     resp = client.get("/robots.txt")

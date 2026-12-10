@@ -129,6 +129,8 @@ STATIC_ASSET_VERSION = max(
     (STATIC_DIR / "alerts.js").stat().st_mtime_ns,
 )
 
+FAVICON_HREF = f"/traffic-safety-static/favicon.svg?v={STATIC_ASSET_VERSION}"
+
 MAP_ASSET_HREFS = {
     "css": f"/traffic-safety-static/map.css?v={STATIC_ASSET_VERSION}",
     "js": f"/traffic-safety-static/map.js?v={STATIC_ASSET_VERSION}",
@@ -513,6 +515,7 @@ def _document_html(
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="{FAVICON_HREF}" type="image/svg+xml">
     <title>{esc_title}</title>
     <meta name="description" content="{esc_description}">
     <meta property="og:type" content="website">
