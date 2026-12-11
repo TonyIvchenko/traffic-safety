@@ -478,6 +478,7 @@ def _site_nav(active_page: str) -> str:
         {''.join(items)}
       </nav>
     </div>
+    <div id="main-content" class="skip-anchor" tabindex="-1"></div>
     """
 
 
@@ -535,6 +536,7 @@ def _document_html(
     {map_script_tag}
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     {content}
     {extra_script}
   </body>

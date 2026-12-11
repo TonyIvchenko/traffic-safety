@@ -26,6 +26,31 @@ body {
   min-height: 100vh;
 }
 
+/* Keyboard skip link: off-screen until focused, then pinned top-left so keyboard
+   and screen-reader users can jump past the repeated nav to the page content. */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 1000;
+  background: var(--accent);
+  color: #ffffff;
+  padding: 10px 16px;
+  border-radius: 0 0 8px 0;
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip-link:focus {
+  left: 0;
+}
+/* Focus target placed right after the nav. Absolutely positioned so it is not a
+   flex item and adds no layout gap; sized to nothing so it is invisible. */
+.skip-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
 .site-shell,
 .risk-map-shell {
   min-height: 100vh;

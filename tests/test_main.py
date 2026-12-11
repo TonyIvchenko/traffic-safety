@@ -166,6 +166,32 @@ def test_document_html_omits_canonical_when_unconfigured():
     assert "og:url" not in html
 
 
+def test_document_html_has_skip_link():
+    html = MODULE._document_html(title="T", content=MODULE._site_nav("map") + "<p>body</p>")
+
+    assert '<a class="skip-link" href="#main-content">Skip to main content</a>' in html
+    # The skip link is the first interactive element — it precedes the nav, and its
+    # target sits right after the nav so activating it jumps past the nav.
+    assert html.index('class="skip-link"') < html.index('class="site-chrome"')
+    assert html.index('class="site-chrome"') < html.index('id="main-content"')
+
+
+def test_site_nav_emits_skip_target():
+    nav = MODULE._site_nav("map")
+    assert '<div id="main-content" class="skip-anchor" tabindex="-1"></div>' in nav
+    # Target comes after the nav itself.
+    assert nav.index("site-nav") < nav.index("main-content")
+
+
+def test_skip_link_target_present_on_rendered_pages():
+    client = TestClient(MODULE.api)
+    for path in ("/map", "/alerts", "/developers", "/contact"):
+        body = client.get(path).text
+        assert 'href="#main-content"' in body, path
+        assert 'id="main-content"' in body, path
+        assert body.index('class="skip-link"') < body.index('class="site-chrome"'), path
+
+
 def test_site_nav_marks_active_page_for_assistive_tech():
     nav = MODULE._site_nav("alerts")
 
