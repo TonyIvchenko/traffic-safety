@@ -190,6 +190,17 @@ class VRULayer:
             return None, None
         return cell_id, self.cell_index.get(cell_id)
 
+    def cell_key(self, lat, lon):
+        """H3 cell id for a point, or None when the layer isn't loaded.
+
+        The layer is climatological per cell, so points sharing a cell share a weekly
+        profile — callers use this to compute each distinct cell's profile once.
+        """
+        if not self.ready:
+            return None
+        cell_id, _ = self._cell(lat, lon)
+        return cell_id
+
     def score_point(self, lat, lon, *, day_of_week: int, hour: int, month: int) -> dict:
         dow = max(1, min(7, int(day_of_week)))
         hour = max(0, min(23, int(hour)))

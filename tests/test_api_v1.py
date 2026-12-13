@@ -432,6 +432,17 @@ def test_v1_profile_route_climatology():
     assert set(payload["equity"]) >= {"sampled_points", "disadvantaged_fraction", "max_svi_percentile"}
     assert payload["equity"]["sampled_points"] >= 1
     assert "facilities" in payload and "nearest_to_origin" in payload["facilities"]
+    # VRU corridor reading: the worst relative point along the route.
+    vru = payload["vru"]
+    assert vru["samples_evaluated"] >= 1
+    assert vru["cells_evaluated"] <= vru["samples_evaluated"]  # deduped by VRU cell
+    assert vru["target"] and vru["model_version"]
+    if vru["in_coverage"]:
+        worst = vru["worst"]
+        assert worst is not None
+        assert worst["advisory"]["level"] in {"Low", "Moderate", "Elevated", "High", "Extreme"}
+        assert 0 <= worst["step_index"] < vru["samples_evaluated"]
+        assert "message" in worst["advisory"]
 
 
 def test_v1_profile_route_rejects_short_route():

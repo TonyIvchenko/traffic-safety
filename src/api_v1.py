@@ -538,6 +538,57 @@ def _model_unavailable_result(lat, lon, day_of_week, hour, month) -> dict:
 MAX_CORRIDOR_EQUITY_SAMPLES = 20
 
 
+def _corridor_vru_summary(vru_layer, sampled: list, month: int, frame_idx: int) -> dict:
+    """Worst relative pedestrian/cyclist (VRU) level along a corridor.
+
+    Each sampled point is read relative to that point's own VRU weekly normal — not
+    its absolute score, which saturates across a metro (negative sampling) and is not
+    comparable to the all-crash score. The VRU layer is climatological per H3 cell, so
+    points sharing a cell share a weekly profile; each distinct cell's profile is
+    computed once. Returns the single most-elevated point (max relative level) and
+    where it sits. Degrades to out-of-coverage (all-zero profiles) with no VRU bundle.
+    """
+    profiles_by_cell: dict = {}
+    worst = None
+    in_coverage = False
+    for step_index, step in enumerate(sampled or []):
+        lat = float(step["lat"])
+        lon = float(step["lon"])
+        key = vru_layer.cell_key(lat, lon)
+        if key not in profiles_by_cell:
+            profiles_by_cell[key] = vru_layer.weekly_profile(lat, lon, month=month)
+        profile = profiles_by_cell[key]
+        if any(sample > 0.0 for sample in profile):
+            in_coverage = True
+        value = profile[frame_idx] if 0 <= frame_idx < len(profile) else 0.0
+        block = advisory.relative_advisory(float(value), profile)
+        rank = (block.get("level_index", 0), block.get("percentile") or 0.0, float(value))
+        if worst is None or rank > worst[0]:
+            worst = (
+                rank,
+                {
+                    "risk_score": round(float(value), 6),
+                    "advisory": block,
+                    "lat": lat,
+                    "lon": lon,
+                    "step_index": step_index,
+                },
+            )
+    result = {
+        "in_coverage": in_coverage,
+        "samples_evaluated": len(sampled or []),
+        "cells_evaluated": len([key for key in profiles_by_cell if key is not None]),
+        "target": vru_layer.target,
+        "model_version": vru_layer.model_version,
+        "worst": None,
+    }
+    if worst is not None:
+        block = worst[1]["advisory"]
+        block["message"] = advisory_messages.compose(block, frame_idx=frame_idx)
+        result["worst"] = worst[1]
+    return result
+
+
 def _corridor_equity_summary(records) -> dict:
     """Aggregate equity records sampled along a route into a corridor rollup."""
     sampled = 0
@@ -1386,8 +1437,9 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
                     "(VRU) reading (relative to the point's own VRU weekly normal), tract "
                     "equity, the nearest High Injury Network corridor + its treatment, and "
                     "the nearest facility for a location; /v1/profile/route extends this along "
-                    "a drive (route risk summary, corridor equity rollup, facilities at the "
-                    "trip ends). Fields are null when a dataset is not loaded."
+                    "a drive (route risk summary, corridor equity rollup, the worst relative "
+                    "VRU point along the corridor, and facilities at the trip ends). Fields "
+                    "are null when a dataset is not loaded."
                 ),
             },
             "docs_url": "/v1/docs",
@@ -2361,6 +2413,14 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
         equity_records = [deps.equity_provider(step["lat"], step["lon"]) for step in sampled]
         equity_summary = _corridor_equity_summary(equity_records)
 
+        # Pedestrian/cyclist (VRU) corridor reading: the worst relative level (vs each
+        # point's own VRU weekly normal) over the same sampled points, deduped by VRU
+        # cell. Uses the request's local day/hour/month, like the point profile.
+        vru_frame_idx = (int(body.day_of_week) - 1) * 24 + int(body.hour)
+        vru_summary = _corridor_vru_summary(
+            deps.vru_provider(), sampled, int(body.month), vru_frame_idx
+        )
+
         # Facilities near the trip ends.
         facility_store = deps.facility_provider()
         facilities_block = {"nearest_to_origin": None, "nearest_to_destination": None}
@@ -2385,12 +2445,16 @@ def build_v1_router(deps: V1Dependencies) -> APIRouter:
             "model_version": deps.model_version,
             "route": route_summary,
             "equity": equity_summary,
+            "vru": vru_summary,
             "facilities": facilities_block,
             "caveats": [
                 "A screening profile along the route: risk from the model, tract-level "
                 "equity sampled at up to "
                 f"{MAX_CORRIDOR_EQUITY_SAMPLES} points, and the nearest facilities to the "
                 "trip ends. Not turn-by-turn guidance.",
+                "The pedestrian/cyclist (VRU) reading is the most-elevated sampled point "
+                "relative to that point's own VRU weekly normal; absolute VRU scores are "
+                "not a calibrated base rate and are not comparable to the all-crash score.",
             ],
         }
 
