@@ -129,6 +129,27 @@ def test_assemble_report_omits_benefit_cost_when_absent():
         geoid="06037", name="LA", crashes=_crashes(), segments=_segments()
     )
     assert "benefit_cost" not in report
+    # No benefit-cost computed -> don't describe a benefit-cost analysis.
+    assert "benefit_cost" not in report["methodology"]
+
+
+def test_methodology_benefit_cost_matches_the_method_used():
+    # The default analysis uses corridor-specific CMFs; the methodology text shipped
+    # with the report must describe that, not the flat-placeholder fallback.
+    cmf = gr.assemble_grant_report(
+        geoid="06037", name="LA", crashes=_crashes(), segments=_segments(),
+        benefit_cost={"benefit_cost_ratio": 2.5,
+                      "basis": "corridor-specific FHWA Crash Modification Factors"},
+    )
+    assert "Crash Modification Factor" in cmf["methodology"]["benefit_cost"]
+    assert "placeholder" not in cmf["methodology"]["benefit_cost"].lower()
+
+    flat = gr.assemble_grant_report(
+        geoid="06037", name="LA", crashes=_crashes(), segments=_segments(),
+        benefit_cost={"benefit_cost_ratio": 2.5,
+                      "basis": "placeholder crash reduction pending countermeasure CMFs"},
+    )
+    assert "flat crash-" in flat["methodology"]["benefit_cost"]
 
 
 def _corridors():

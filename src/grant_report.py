@@ -35,17 +35,33 @@ METHODOLOGY = {
     ),
     "severity_basis": "FARS fatal crashes (KABCO 'K').",
     "crash_costs": crash_costs.COST_SOURCE,
-    "benefit_cost": (
-        "Benefit-cost of treating the High Injury Network applies a placeholder "
-        "crash-reduction factor to the comprehensive cost of fatal crashes on the "
-        "treated corridors, discounted over the treatment service life; corridor-"
-        "specific Crash Modification Factors replace the placeholder in the "
-        "countermeasures analysis."
-    ),
 }
 
-# Placeholder benefit-cost assumptions until the countermeasures feature swaps in
-# Crash Modification Factors and treatment-specific costs.
+# The benefit-cost methodology description is chosen per report to match the method
+# that actually produced the figures (keyed by the benefit_cost block's "basis"), so
+# the stated method never contradicts the numbers shipped with it.
+_BENEFIT_COST_METHODOLOGY = {
+    "corridor-specific FHWA Crash Modification Factors": (
+        "Benefit-cost of treating the High Injury Network matches each corridor to "
+        "its best benefit-cost FHWA Proven Safety Countermeasure, applies that "
+        "treatment's Crash Modification Factor to the corridor's fatal crashes, and "
+        "compares the discounted benefit to the treatment cost over its service life."
+    ),
+    "placeholder crash reduction pending countermeasure CMFs": (
+        "Benefit-cost of treating the High Injury Network applies a flat crash-"
+        "reduction factor to the comprehensive cost of fatal crashes on the treated "
+        "corridors, discounted over the treatment service life — a screening fallback; "
+        "the default analysis uses corridor-specific Crash Modification Factors."
+    ),
+}
+_BENEFIT_COST_METHODOLOGY_DEFAULT = (
+    "Benefit-cost compares the discounted value of avoided fatal crashes on the "
+    "treated corridors to the treatment cost over its service life."
+)
+
+# Flat benefit-cost assumptions for the opt-in screening fallback (the default grant
+# analysis uses corridor-specific Crash Modification Factors via the countermeasures
+# module's hin_cmf_benefit_cost).
 DEFAULT_HIN_CRASH_REDUCTION = 0.30  # fraction of fatal crashes avoided by treatment
 DEFAULT_TREATMENT_COST_PER_KM = 200_000.0  # order-of-magnitude corridor safety package
 
@@ -232,9 +248,24 @@ def assemble_grant_report(
         ),
         "hin_corridors": top_hin_corridors(segments, top_n=top_n),
         "systemic_locations": top_systemic_locations(segments, top_n=top_n),
-        "methodology": METHODOLOGY,
+        "methodology": _methodology_for(benefit_cost),
         "data_sources": DATA_SOURCES,
     }
     if benefit_cost is not None:
         report["benefit_cost"] = benefit_cost
     return report
+
+
+def _methodology_for(benefit_cost: dict | None) -> dict:
+    """METHODOLOGY plus a benefit_cost description matching the method actually used.
+
+    When no benefit-cost was computed, the benefit_cost entry is omitted rather than
+    describing an analysis the report doesn't contain.
+    """
+    methodology = dict(METHODOLOGY)
+    if isinstance(benefit_cost, dict):
+        basis = str(benefit_cost.get("basis", ""))
+        methodology["benefit_cost"] = _BENEFIT_COST_METHODOLOGY.get(
+            basis, _BENEFIT_COST_METHODOLOGY_DEFAULT
+        )
+    return methodology
