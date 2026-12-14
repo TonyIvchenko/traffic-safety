@@ -158,6 +158,41 @@ def test_document_html_canonical_url_when_public_origin_configured(monkeypatch):
     assert '<meta property="og:url" content="https://roadriskmonitor.example/alerts">' in html
 
 
+def test_og_image_served_as_png():
+    client = TestClient(MODULE.api)
+    resp = client.get("/traffic-safety-static/og-image.png")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/png")
+    # Standard 1200x630 share-card dimensions.
+    from PIL import Image
+    import io
+
+    img = Image.open(io.BytesIO(resp.content))
+    assert img.size == (1200, 630)
+
+
+def test_document_html_og_image_when_public_origin_configured(monkeypatch):
+    monkeypatch.setattr(MODULE, "SITE_PUBLIC_URL", "https://roadriskmonitor.example")
+    html = MODULE._document_html(title="T", content="<p>ok</p>", path="/alerts")
+
+    img = "https://roadriskmonitor.example/traffic-safety-static/og-image.png"
+    assert f'<meta property="og:image" content="{img}">' in html
+    assert f'<meta name="twitter:image" content="{img}">' in html
+    assert '<meta property="og:image:width" content="1200">' in html
+    assert '<meta property="og:image:height" content="630">' in html
+    # A card with an image uses the large-image Twitter layout.
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+
+
+def test_document_html_omits_og_image_when_unconfigured():
+    html = MODULE._document_html(title="T", content="<p>ok</p>", path="/alerts")
+
+    assert "og:image" not in html
+    assert "twitter:image" not in html
+    assert '<meta name="twitter:card" content="summary">' in html
+
+
 def test_document_html_omits_canonical_when_unconfigured():
     # Default deployment has no public origin set: never emit a guessed canonical/og:url.
     html = MODULE._document_html(title="T", content="<p>ok</p>", path="/alerts")

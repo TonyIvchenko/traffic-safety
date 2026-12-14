@@ -130,6 +130,7 @@ STATIC_ASSET_VERSION = max(
 )
 
 FAVICON_HREF = f"/traffic-safety-static/favicon.svg?v={STATIC_ASSET_VERSION}"
+OG_IMAGE_PATH = "/traffic-safety-static/og-image.png"
 
 MAP_ASSET_HREFS = {
     "css": f"/traffic-safety-static/map.css?v={STATIC_ASSET_VERSION}",
@@ -515,6 +516,21 @@ def _document_html(
             f'\n    <link rel="canonical" href="{canonical_url}">'
             f'\n    <meta property="og:url" content="{canonical_url}">'
         )
+    # og:image needs an absolute URL to be fetched by scrapers, so (like the canonical
+    # tags) it only renders once a public origin is configured. With an image present,
+    # upgrade the Twitter card to the large-image layout.
+    image_tags = ""
+    twitter_card = "summary"
+    if SITE_PUBLIC_URL:
+        image_url = html.escape(f"{SITE_PUBLIC_URL}{OG_IMAGE_PATH}", quote=True)
+        twitter_card = "summary_large_image"
+        image_tags = (
+            f'\n    <meta property="og:image" content="{image_url}">'
+            f'\n    <meta property="og:image:width" content="1200">'
+            f'\n    <meta property="og:image:height" content="630">'
+            f'\n    <meta property="og:image:alt" content="{esc_brand}">'
+            f'\n    <meta name="twitter:image" content="{image_url}">'
+        )
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -527,9 +543,9 @@ def _document_html(
     <meta property="og:site_name" content="{esc_brand}">
     <meta property="og:title" content="{esc_title}">
     <meta property="og:description" content="{esc_description}">
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="{twitter_card}">
     <meta name="twitter:title" content="{esc_title}">
-    <meta name="twitter:description" content="{esc_description}">{canonical_tags}
+    <meta name="twitter:description" content="{esc_description}">{canonical_tags}{image_tags}
     <link rel="stylesheet" href="{MAP_ASSET_HREFS['css']}">
     {extra_head}
     {analytics_script_tag}
