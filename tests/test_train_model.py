@@ -14,6 +14,7 @@ for _path in (REPO_DIR / "scripts", REPO_DIR / "src", REPO_DIR):
         sys.path.insert(0, str(_path))
 
 import train_model as tm
+import calibration
 
 
 def _climatology(rows: list[dict]) -> pd.DataFrame:
@@ -203,3 +204,65 @@ def test_build_examples_maps_cell_geometry_and_history():
     # Column 8 is log1p(total events for the cell): a has 2, z has 0.
     assert features[0, 8] == pytest.approx(np.log1p(2.0))
     assert features[1, 8] == pytest.approx(0.0)
+
+
+class _ConstantModel:
+    """A stand-in classifier whose predict_proba ignores features and returns a fixed
+    positive-class probability, so risk-quantile tests are fully deterministic."""
+
+    def __init__(self, p: float):
+        self.p = float(p)
+
+    def predict_proba(self, X):
+        col = np.full(len(X), self.p, dtype=float)
+        return np.column_stack([1.0 - col, col])
+
+
+def _quantile_inputs():
+    candidate_cells = _candidate_cells()
+    history = pd.DataFrame({"cell_id": ["a", "a", "b"], "hour_of_week": [5, 5, 10]})
+    context = tm.build_context(history, candidate_cells)
+    weather_defaults = np.array([10.0, 5.0, 60.0, 3.0, 0.0], dtype=np.float32)
+    climatology = _climatology(
+        [
+            {"station_index": s, "month": 1, "hour_of_week": 5, "temp_c": 10.0,
+             "dewpoint_c": 5.0, "relative_humidity_pct": 60.0, "wind_speed_mps": 3.0,
+             "wet_hour": 0.0}
+            for s in (0, 1)
+        ]
+    )
+    weather_cube = tm.build_weather_cube(climatology, weather_defaults)
+    return candidate_cells, context, weather_cube, weather_defaults
+
+
+def test_estimate_risk_quantiles_without_calibrator_uses_raw_scores():
+    cc, ctx, cube, wd = _quantile_inputs()
+    quantiles = tm.estimate_risk_quantiles(_ConstantModel(0.4), cc, ctx, cube, wd, month=1)
+    assert quantiles == pytest.approx([0.4, 0.4, 0.4], abs=1e-6)
+
+
+def test_estimate_risk_quantiles_identity_calibrator_matches_raw():
+    cc, ctx, cube, wd = _quantile_inputs()
+    model = _ConstantModel(0.4)
+    raw = tm.estimate_risk_quantiles(model, cc, ctx, cube, wd, month=1)
+    identity = tm.estimate_risk_quantiles(
+        model, cc, ctx, cube, wd, month=1, calibrator=calibration.identity_calibrator()
+    )
+    assert identity == pytest.approx(raw, abs=1e-6)
+
+
+def test_estimate_risk_quantiles_applies_calibrator_to_threshold_scale():
+    # The baked calibrator must move the low/moderate/high/extreme thresholds onto the
+    # same calibrated scale the API serves, or they would be misaligned with scores.
+    cc, ctx, cube, wd = _quantile_inputs()
+    calibrator = calibration.fit_calibrator(
+        np.array([0, 0, 1, 1] * 50), np.linspace(0.05, 0.95, 200), method="isotonic"
+    )
+    assert calibrator["method"] != "identity"
+    expected = float(calibration.apply_calibrator(calibrator, np.array([0.4]))[0])
+    assert abs(expected - 0.4) > 1e-6  # the calibrator is genuinely non-trivial
+
+    quantiles = tm.estimate_risk_quantiles(
+        _ConstantModel(0.4), cc, ctx, cube, wd, month=1, calibrator=calibrator
+    )
+    assert quantiles == pytest.approx([expected, expected, expected], abs=1e-6)
