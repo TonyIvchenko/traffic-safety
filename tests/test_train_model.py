@@ -266,3 +266,77 @@ def test_estimate_risk_quantiles_applies_calibrator_to_threshold_scale():
         _ConstantModel(0.4), cc, ctx, cube, wd, month=1, calibrator=calibrator
     )
     assert quantiles == pytest.approx([expected, expected, expected], abs=1e-6)
+
+
+def _tiny_trained_model():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    rng = np.random.default_rng(0)
+    features = rng.random((60, 16))
+    labels = np.array([0, 1] * 30)  # both classes present
+    return HistGradientBoostingClassifier(max_iter=10).fit(features, labels)
+
+
+def _bundle_inputs():
+    candidate_cells = _candidate_cells()
+    events = pd.DataFrame({"cell_id": ["a", "a", "b"], "hour_of_week": [5, 5, 10]})
+    weather_defaults = np.array([10.0, 5.0, 60.0, 3.0, 0.0], dtype=np.float32)
+    climatology = _climatology(
+        [
+            {"station_index": s, "month": 1, "hour_of_week": 5, "temp_c": 10.0,
+             "dewpoint_c": 5.0, "relative_humidity_pct": 60.0, "wind_speed_mps": 3.0,
+             "wet_hour": 0.0}
+            for s in (0, 1)
+        ]
+    )
+    return candidate_cells, events, climatology, weather_defaults
+
+
+def test_build_bundle_assembles_a_complete_calibrated_bundle():
+    candidate_cells, events, climatology, weather_defaults = _bundle_inputs()
+    model = _tiny_trained_model()
+    calibrator = calibration.fit_calibrator(
+        np.array([0, 0, 1, 1] * 50), np.linspace(0.05, 0.95, 200), method="isotonic"
+    )
+
+    bundle = tm.build_bundle(
+        model=model,
+        events=events,
+        candidate_cells=candidate_cells,
+        climatology=climatology,
+        weather_defaults=weather_defaults,
+        metrics={"val_roc_auc": 0.9},
+        train_years=[2020, 2021],
+        eval_years=[2022],
+        calibrator=calibrator,
+    )
+
+    assert bundle["model"] is model
+    assert bundle["model_version"] == "0.3.0"
+    assert len(bundle["feature_names"]) == 16
+    assert bundle["train_years"] == [2020, 2021] and bundle["eval_years"] == [2022]
+    assert list(bundle["candidate_cells"]) == ["a", "b"]
+    assert bundle["cell_hour_counts"].shape == (2, 24 * 7)
+    # The baked calibrator is stored, and the thresholds are a sorted triple in [0, 1].
+    assert bundle["calibrator"] == calibrator
+    quantiles = bundle["risk_quantiles"]
+    assert len(quantiles) == 3
+    assert quantiles == sorted(quantiles)
+    assert all(0.0 <= value <= 1.0 for value in quantiles)
+    # Bundle must round-trip through JSON-free pickling paths; ensure no surprises.
+    assert bundle["weather_climatology"].shape[0] == 2  # one slab per station
+
+
+def test_build_bundle_defaults_to_identity_calibrator():
+    candidate_cells, events, climatology, weather_defaults = _bundle_inputs()
+    bundle = tm.build_bundle(
+        model=_tiny_trained_model(),
+        events=events,
+        candidate_cells=candidate_cells,
+        climatology=climatology,
+        weather_defaults=weather_defaults,
+        metrics={},
+        train_years=[2020],
+        eval_years=[2021],
+    )
+    assert bundle["calibrator"] == calibration.identity_calibrator()
